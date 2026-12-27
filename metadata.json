@@ -1,0 +1,6 @@
+{
+  "name": "Dunia",
+  "description": "Personal Islamic life & finance ledger tracking all six account classes, BDT budgets, cost vs. income, cash outflow style, daily prayers (Masjid/Home) with silent visual countdown alerts, Muhasabah checklist, Quran reading & Hifz, tasks with custom reminders & financial rewards, and daily-expense opportunity cost charts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,192 @@
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Fraunces", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-paper: #F6F4EF;
+  --color-sheet: #FCFBF8;
+  --color-ledger: #E4DFD4;
+  --color-ink: #1F1E1A;
+  --color-ink-muted: #6B665D;
+  --color-ledger-green: #1F4E3D;
+  --color-ledger-green-soft: #EBF2EE;
+  --color-ledger-amber: #B45309;
+  --color-ledger-amber-soft: #FEF5E7;
+  --color-ledger-crimson: #B91C1C;
+  --color-ledger-crimson-soft: #FDF0F0;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #F6F4EF;
+    color: #1F1E1A;
+    font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  .font-display {
+    font-family: "Fraunces", Georgia, serif;
+    text-wrap: balance;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    transition-property: color, background-color, border-color, opacity, transform;
+    transition-duration: 150ms;
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbars for warm paper */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #D6D0C3;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #BEB6A6;
+}
+
+/* Animated watery liquid effect for Overview prayer countdown bars */
+@keyframes dunia-wave-vertical {
+  0% {
+    transform: translateY(0);
+  }
+  100% {
+    transform: translateY(-50%);
+  }
+}
+
+@keyframes dunia-water-shimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes dunia-water-bubble {
+  0% {
+    transform: translateY(0) scale(0.9);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.55;
+  }
+  80% {
+    opacity: 0.35;
+  }
+  100% {
+    transform: translateY(-42px) scale(1.1);
+    opacity: 0;
+  }
+}
+
+.water-wave-track {
+  animation: dunia-wave-vertical 3.2s linear infinite;
+}
+
+.water-wave-track-slow {
+  animation: dunia-wave-vertical 5.4s linear infinite reverse;
+}
+
+.water-surface-green {
+  background: linear-gradient(
+    115deg,
+    rgba(31, 78, 61, 0.14) 0%,
+    rgba(47, 122, 94, 0.24) 35%,
+    rgba(31, 78, 61, 0.16) 65%,
+    rgba(74, 148, 120, 0.24) 100%
+  );
+  background-size: 220% 220%;
+  animation: dunia-water-shimmer 7s ease-in-out infinite;
+}
+
+.water-surface-amber {
+  background: linear-gradient(
+    115deg,
+    rgba(180, 83, 9, 0.14) 0%,
+    rgba(217, 119, 6, 0.26) 35%,
+    rgba(180, 83, 9, 0.16) 65%,
+    rgba(234, 152, 42, 0.24) 100%
+  );
+  background-size: 220% 220%;
+  animation: dunia-water-shimmer 4.5s ease-in-out infinite;
+}
+
+.water-surface-calm {
+  background: linear-gradient(
+    120deg,
+    rgba(235, 242, 238, 0.95) 0%,
+    rgba(209, 227, 217, 0.72) 50%,
+    rgba(235, 242, 238, 0.95) 100%
+  );
+  background-size: 220% 220%;
+  animation: dunia-water-shimmer 11s ease-in-out infinite;
+}
+
+.water-bottom-flow-green {
+  background: linear-gradient(
+    90deg,
+    #1f4e3d 0%,
+    #357a60 50%,
+    #1f4e3d 100%
+  );
+  background-size: 200% 100%;
+  animation: dunia-water-shimmer 4s linear infinite;
+}
+
+.water-bottom-flow-amber {
+  background: linear-gradient(
+    90deg,
+    #b45309 0%,
+    #d97706 50%,
+    #b45309 100%
+  );
+  background-size: 200% 100%;
+  animation: dunia-water-shimmer 3s linear infinite;
+}
+
+.water-bubble {
+  animation: dunia-water-bubble 4.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .water-wave-track,
+  .water-wave-track-slow,
+  .water-surface-green,
+  .water-surface-amber,
+  .water-surface-calm,
+  .water-bottom-flow-green,
+  .water-bottom-flow-amber,
+  .water-bubble {
+    animation: none;
+  }
+}
+
