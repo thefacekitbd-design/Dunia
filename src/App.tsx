@@ -37,6 +37,8 @@ import type {
   SavingsGoal,
   TaskItem,
   Transaction,
+  ZakatCycle,
+  ZakatPayment,
 } from './types/dunia';
 import {
   ACCOUNT_CLASS_META,
@@ -50,6 +52,7 @@ import {
   getEmptyMuhasabahLog,
   getEmptyPrayerLog,
   getNextPrayerInfo,
+  getUpcomingJamatAlerts,
   nextCadenceDate,
   OUTFLOW_STYLE_META,
   todayStr,
@@ -265,6 +268,34 @@ export default function App() {
     return getNextPrayerInfo(prayerTimes, lead, tLog, now);
   }, [prayerTimes, state?.profile.prayerLeadMinutes, state?.prayerLogs, today, now]);
 
+  const [dismissedJamatKeys, setDismissedJamatKeys] = useState<string[]>([]);
+  const notifiedJamatRef = useRef<Set<string>>(new Set());
+
+  const upcomingJamatAlerts = useMemo(() => {
+    if (!state?.profile.jamatTimes) return [];
+    return getUpcomingJamatAlerts(state.profile.jamatTimes, now, 10).filter(
+      (a) => !dismissedJamatKeys.includes(`${today}_${a.key}`)
+    );
+  }, [state?.profile.jamatTimes, now, dismissedJamatKeys, today]);
+
+  // Optional browser notification 10 minutes before mosque Jamat (deduplicated per day/prayer)
+  useEffect(() => {
+    if (!state?.profile.browserNotificationsEnabled) return;
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    for (const alert of upcomingJamatAlerts) {
+      const k = `${today}_${alert.key}`;
+      if (notifiedJamatRef.current.has(k)) continue;
+      notifiedJamatRef.current.add(k);
+      try {
+        new Notification(`${alert.label} Jamat in ${alert.countdownStr}`, {
+          body: `Mosque Jamat at ${formatTime12h(alert.jamatHHMM)}`,
+        });
+      } catch {
+        // Ignore restricted iframe notification errors
+      }
+    }
+  }, [upcomingJamatAlerts, state?.profile.browserNotificationsEnabled, today]);
+
   const dueReminders = useMemo(
     () => (state ? getDueReminders(state.tasks, now) : []),
     [state, now]
@@ -388,6 +419,96 @@ export default function App() {
       note: 'Logged from Daily Muhasabah',
       date: todayStr(),
       createdAt: new Date().toISOString(),
+    });
+  };
+
+  const handleSaveZakatCycle = (cycle: ZakatCycle) => {
+    commitState((prev) => {
+      const existing = prev.zakatCycles || [];
+      const exists = existing.some((c) => c.id === cycle.id);
+      return {
+        ...prev,
+        zakatCycles: exists
+          ? existing.map((c) => (c.id === cycle.id ? cycle : c))
+          : [cycle, ...existing],
+      };
+    });
+  };
+
+  const handleRecordZakatPayment = (
+    cycle: ZakatCycle,
+    payment: ZakatPayment,
+    deductAccountId?: string
+  ) => {
+    const linkedTxId = deductAccountId ? createId('tx') : undefined;
+    const savedPayment: ZakatPayment = { ...payment, linkedTxId };
+
+    commitState((prev) => {
+      const existingCycles = prev.zakatCycles || [];
+      const cycleExists = existingCycles.some((c) => c.id === cycle.id);
+      const nextCycles = cycleExists
+        ? existingCycles.map((c) =>
+            c.id === cycle.id ? { ...c, payments: [savedPayment, ...c.payments] } : c
+          )
+        : [{ ...cycle, payments: [savedPayment] }, ...existingCycles];
+
+      let nextAccounts = prev.accounts;
+      let nextTransactions = prev.transactions;
+
+      if (deductAccountId && linkedTxId) {
+        const tx: Transaction = {
+          id: linkedTxId,
+          type: 'expense',
+          outflowStyle: 'sadaka',
+          amount: payment.amount,
+          category: 'Zakat',
+          accountId: deductAccountId,
+          note: `Zakat to ${payment.recipient}${payment.note ? ` — ${payment.note}` : ''}`,
+          date: payment.date,
+          createdAt: new Date().toISOString(),
+        };
+        nextAccounts = prev.accounts.map((acc) =>
+          acc.id === deductAccountId
+            ? { ...acc, balance: Math.max(0, acc.balance - payment.amount) }
+            : acc
+        );
+        nextTransactions = [tx, ...prev.transactions];
+      }
+
+      return {
+        ...prev,
+        accounts: nextAccounts,
+        transactions: nextTransactions,
+        zakatCycles: nextCycles,
+      };
+    });
+    showToast(`Recorded Zakat payment of ${formatBDT(payment.amount)}`);
+  };
+
+  const handleRequestDeleteZakatPayment = (cycleId: string, payment: ZakatPayment) => {
+    setConfirmState({
+      open: true,
+      title: 'Delete Zakat payment?',
+      description: payment.linkedTxId
+        ? `Remove the ${formatBDT(payment.amount)} payment to ${payment.recipient}? This will also remove its linked Zakat expense entry from your ledger.`
+        : `Remove the ${formatBDT(payment.amount)} payment to ${payment.recipient} from this Ramadan cycle?`,
+      confirmLabel: 'Delete',
+      danger: true,
+      onConfirm: () => {
+        commitState((prev) => ({
+          ...prev,
+          zakatCycles: (prev.zakatCycles || []).map((c) =>
+            c.id === cycleId
+              ? { ...c, payments: c.payments.filter((p) => p.id !== payment.id) }
+              : c
+          ),
+          transactions: payment.linkedTxId
+            ? prev.transactions.filter((t) => t.id !== payment.linkedTxId)
+            : prev.transactions,
+        }));
+        setConfirmState((s) => ({ ...s, open: false }));
+        showToast('Zakat payment removed');
+      },
     });
   };
 
@@ -675,6 +796,45 @@ export default function App() {
           </div>
         )}
 
+        {/* 10-Minute Mosque Jamat Visual Alert Banner */}
+        {upcomingJamatAlerts.length > 0 && (
+          <div className="border-b border-ledger-amber/35 bg-ledger-amber-soft px-4 py-2.5 text-xs lg:px-8 space-y-1.5">
+            {upcomingJamatAlerts.map((alert) => (
+              <div key={alert.key} className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 font-medium text-ledger-amber">
+                  <Bell className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {alert.isNow
+                      ? `${alert.label} Jamat is starting now (${formatTime12h(alert.jamatHHMM)})`
+                      : `${alert.label} Jamat at ${formatTime12h(alert.jamatHHMM)} · in ${alert.countdownStr}`}
+                  </span>
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleUpdatePrayer(today, alert.key, 'masjid');
+                      setDismissedJamatKeys((prev) => [...prev, `${today}_${alert.key}`]);
+                    }}
+                    className="rounded bg-ledger-green px-2.5 py-0.5 text-[11px] font-medium text-white hover:opacity-90"
+                  >
+                    Mark Masjid
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDismissedJamatKeys((prev) => [...prev, `${today}_${alert.key}`])
+                    }
+                    className="rounded border border-ledger-amber/40 bg-sheet px-2 py-0.5 text-[11px] text-ink-muted hover:text-ink"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
         {/* Due Task Custom Reminder Banners */}
         {dueReminders.length > 0 && (
           <div className="border-b border-ledger-amber/30 bg-ledger-amber-soft px-4 py-2 text-xs lg:px-8 space-y-1.5">
@@ -751,6 +911,13 @@ export default function App() {
               now={now}
               onNavigate={setActiveView}
               onUpdatePrayer={handleUpdatePrayer}
+              onUpdateJamatTimes={(jamatTimes) => {
+                commitState((prev) => ({
+                  ...prev,
+                  profile: { ...prev.profile, jamatTimes },
+                }));
+                showToast('Saved mosque Jamat times');
+              }}
               onUpdateMuhasabah={handleUpdateMuhasabah}
               onLoadSampleData={() => {
                 setConfirmState({
@@ -866,6 +1033,10 @@ export default function App() {
                   };
                 });
               }}
+              onSaveZakatCycle={handleSaveZakatCycle}
+              onRecordZakatPayment={handleRecordZakatPayment}
+              onRequestDeleteZakatPayment={handleRequestDeleteZakatPayment}
+              onNavigateAccounts={() => setActiveView('accounts')}
             />
           )}
 

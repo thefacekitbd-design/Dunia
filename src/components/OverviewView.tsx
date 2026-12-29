@@ -10,31 +10,36 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { AlertTriangle, ArrowRight, Check, Minus, Plus, Sparkles } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Check, Minus, Plus, Sparkles, X } from 'lucide-react';
 import type {
   ActiveView,
   DuniaState,
   MuhasabahLog,
   OutflowStyle,
   PrayerName,
+  PrayerOverrides,
   PrayerStatus,
 } from '../types/dunia';
 import {
   addDaysStr,
   computeBalanceSheet,
+  computeBudgetSpent,
   computeStreaks,
   countCompletedPrayers,
   daysBetweenStr,
   formatBDT,
   formatBDTCompact,
   formatTime12h,
+  getBudgetStatus,
   getEmptyMuhasabahLog,
   getEmptyPrayerLog,
   getMilestoneProgress,
   getPrayerWindowsInfo,
+  getUpcomingJamatAlerts,
   monthStr,
   NextPrayerInfo,
   OUTFLOW_STYLE_META,
+  PRAYER_LIST,
   PRAYER_STATUS_LABEL,
   todayStr,
 } from '../lib/calculations';
@@ -46,6 +51,7 @@ interface OverviewViewProps {
   now: Date;
   onNavigate: (view: ActiveView) => void;
   onUpdatePrayer: (date: string, prayer: PrayerName, status: PrayerStatus) => void;
+  onUpdateJamatTimes: (jamatTimes: PrayerOverrides) => void;
   onUpdateMuhasabah: (date: string, patch: Partial<MuhasabahLog>) => void;
   onLoadSampleData: () => void;
   onClaimMilestone: (id: string) => void;
@@ -59,14 +65,43 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   now,
   onNavigate,
   onUpdatePrayer,
+  onUpdateJamatTimes,
   onUpdateMuhasabah,
   onLoadSampleData,
   onClaimMilestone,
   onOpenQuickAdd,
 }) => {
   const [progressDays, setProgressDays] = useState<7 | 14 | 30>(7);
+  const [jamatModalOpen, setJamatModalOpen] = useState(false);
+  const [focusedJamatPrayer, setFocusedJamatPrayer] = useState<PrayerName | null>(null);
+  const [jamatDraft, setJamatDraft] = useState<PrayerOverrides>({});
   const today = todayStr();
   const curMonth = monthStr();
+
+  const savedJamatTimes = state.profile.jamatTimes || {};
+  const activeJamatAlertKeys = useMemo(
+    () => new Set(getUpcomingJamatAlerts(savedJamatTimes, now, 10).map((a) => a.key)),
+    [savedJamatTimes, now]
+  );
+
+  const openJamatEditor = (prayerKey: PrayerName) => {
+    setJamatDraft({ ...savedJamatTimes });
+    setFocusedJamatPrayer(prayerKey);
+    setJamatModalOpen(true);
+  };
+
+  const handleSaveJamat = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned: PrayerOverrides = {};
+    for (const p of PRAYER_LIST) {
+      const val = jamatDraft[p.key];
+      if (val && val.trim()) {
+        cleaned[p.key] = val.trim();
+      }
+    }
+    onUpdateJamatTimes(cleaned);
+    setJamatModalOpen(false);
+  };
 
   const bs = useMemo(() => computeBalanceSheet(state.accounts), [state.accounts]);
   const streaks = useMemo(() => computeStreaks(state), [state]);
@@ -186,18 +221,16 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     return rows;
   }, [state.prayerLogs, state.tasks, state.quranLogs, progressDays, today]);
 
-  // Budget threshold alerts
+  // Budget threshold alerts (Sadaka & Charity alerts in red until minimum goal is met)
   const budgetAlerts = useMemo(() => {
     return state.budgets
       .filter((b) => b.month === curMonth)
       .map((b) => {
-        const spent = state.transactions
-          .filter((tx) => tx.type === 'expense' && tx.date.startsWith(curMonth) && tx.category === b.category)
-          .reduce((s, tx) => s + tx.amount, 0);
-        const pct = b.limit > 0 ? Math.round((spent / b.limit) * 100) : 0;
-        return { ...b, spent, pct };
+        const spent = computeBudgetSpent(state.transactions, curMonth, b);
+        const { pct, isMinGoal, status, isAlert } = getBudgetStatus(b, spent);
+        return { ...b, spent, pct, isMinGoal, status, isAlert };
       })
-      .filter((b) => b.pct >= (b.cautionThreshold || 80));
+      .filter((b) => b.isAlert);
   }, [state.budgets, state.transactions, curMonth]);
 
   // Upcoming bills within 3 days
@@ -261,7 +294,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
           </div>
           <p className="text-[11px] text-ink-muted">
-            Click any prayer to update status (Pending · Masjid · Home · Late · Qaza)
+            Click card to update status · Click middle time to set Jamat (10m alert)
           </p>
         </div>
 
@@ -318,7 +351,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   onUpdatePrayer(today, win.key, order[nextIdx]);
                 }}
                 title="Click to cycle: Pending → Masjid → Home → Late → Qaza"
-                className={`relative overflow-hidden rounded-md border bg-paper px-3.5 py-3 text-left transition-colors ${borderClass}`}
+                className={`relative overflow-hidden rounded-md border bg-paper px-2.5 py-3 text-left transition-colors ${borderClass}`}
               >
                 {/* Right-anchored animated watery volume draining left to right */}
                 {win.remainingPct > 0 && (
@@ -384,16 +417,47 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   style={{ width: `${win.remainingPct}%` }}
                 />
 
-                <div className="relative z-10 flex items-baseline justify-between gap-2">
-                  <span className="text-sm font-semibold text-ink">{win.label}</span>
-                  <span className="font-mono text-[11px] tabular-nums text-ink-muted">
+                <div className="relative z-10 flex items-center justify-between gap-1">
+                  <span className="text-[12px] font-semibold text-ink shrink-0">
+                    {win.label}
+                  </span>
+
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openJamatEditor(win.key);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        openJamatEditor(win.key);
+                      }
+                    }}
+                    title="Click to set mosque Jamat time (alerts 10 min before)"
+                    className={`rounded px-1 py-0.5 font-mono text-[10px] tabular-nums whitespace-nowrap hover:bg-sheet/80 hover:underline ${
+                      activeJamatAlertKeys.has(win.key)
+                        ? 'font-semibold text-ledger-amber'
+                        : savedJamatTimes[win.key]
+                        ? 'font-medium text-ledger-green border-b border-dashed border-ledger-green/45'
+                        : 'text-ink-muted/80 hover:text-ledger-green'
+                    }`}
+                  >
+                    {savedJamatTimes[win.key]
+                      ? formatTime12h(savedJamatTimes[win.key]!)
+                      : '+ Jamat'}
+                  </span>
+
+                  <span className="font-mono text-[10px] tabular-nums text-ink-muted whitespace-nowrap shrink-0">
                     {formatTime12h(win.timeHHMM)}
                   </span>
                 </div>
 
-                <div className="relative z-10 mt-2 flex items-center justify-between gap-2 text-[11px]">
+                <div className="relative z-10 mt-2 flex items-center justify-between gap-1.5 text-[11px]">
                   <span
-                    className={`font-mono tabular-nums ${
+                    className={`font-mono text-[10px] tabular-nums whitespace-nowrap ${
                       win.state === 'active'
                         ? win.isUrgent
                           ? 'font-semibold text-ledger-amber'
@@ -404,8 +468,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     }`}
                   >
                     {win.timeLeftLabel}
+                    {win.isTomorrow ? ' · tmr' : ''}
                   </span>
-                  <span className={statusColorClass}>
+                  <span className={`shrink-0 text-[11px] ${statusColorClass}`}>
                     {PRAYER_STATUS_LABEL[status]}
                   </span>
                 </div>
@@ -414,6 +479,94 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           })}
         </div>
       </section>
+
+      {/* Mosque Jamat Times Editor Modal */}
+      {jamatModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-[1px]"
+          onClick={() => setJamatModalOpen(false)}
+        >
+          <form
+            onSubmit={handleSaveJamat}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-lg border border-ledger bg-sheet p-5 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-ledger pb-3">
+              <div>
+                <h3 className="font-serif text-lg font-semibold text-ink">
+                  Mosque Jamat Times
+                </h3>
+                <p className="text-xs text-ink-muted">
+                  Dunia alerts you silently 10 minutes before each saved Jamat time
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setJamatModalOpen(false)}
+                className="rounded p-1 text-ink-muted hover:bg-paper hover:text-ink"
+                aria-label="Close modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3">
+              {PRAYER_LIST.map((p) => (
+                <div key={p.key} className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium text-ink">{p.label}</p>
+                    <p className="font-mono text-[11px] tabular-nums text-ink-muted">
+                      Waqt: {formatTime12h(prayerTimes[p.key])}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="time"
+                      autoFocus={focusedJamatPrayer === p.key}
+                      value={jamatDraft[p.key] || ''}
+                      onChange={(e) =>
+                        setJamatDraft((prev) => ({ ...prev, [p.key]: e.target.value }))
+                      }
+                      className="rounded-md border border-ledger bg-paper px-2.5 py-1.5 font-mono text-xs text-ink focus:border-ledger-green focus:outline-none"
+                    />
+                    {jamatDraft[p.key] && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setJamatDraft((prev) => {
+                            const next = { ...prev };
+                            delete next[p.key];
+                            return next;
+                          })
+                        }
+                        className="text-[11px] text-ink-muted hover:text-ledger-crimson"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2 border-t border-ledger pt-3.5">
+              <button
+                type="button"
+                onClick={() => setJamatModalOpen(false)}
+                className="rounded-md border border-ledger px-4 py-1.5 text-xs text-ink hover:bg-paper"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded-md bg-ledger-green px-4 py-1.5 text-xs font-medium text-white hover:opacity-90"
+              >
+                Save Jamat Times
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Honest empty state for brand new Drive ledger */}
       {isBrandNew && (
@@ -475,38 +628,48 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </button>
             </div>
           ))}
-          {budgetAlerts.slice(0, 2).map((alert) => (
-            <div
-              key={alert.id}
-              className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-3 ${
-                alert.pct >= 100
-                  ? 'border-ledger-crimson/35 bg-ledger-crimson-soft'
-                  : 'border-ledger-amber/35 bg-ledger-amber-soft'
-              }`}
-            >
-              <div className="min-w-0">
-                <p
-                  className={`flex items-center gap-1.5 text-xs font-medium ${
-                    alert.pct >= 100 ? 'text-ledger-crimson' : 'text-ledger-amber'
-                  }`}
-                >
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                  <span>{alert.pct >= 100 ? 'Over budget' : 'Near limit'} · {alert.pct}%</span>
-                </p>
-                <p className="truncate text-sm font-medium text-ink">{alert.category}</p>
-                <p className="font-mono text-xs tabular-nums text-ink-muted">
-                  {formatBDT(alert.spent)} / {formatBDT(alert.limit)}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigate('budgets')}
-                className="text-xs font-medium text-ink hover:underline whitespace-nowrap shrink-0"
+          {budgetAlerts.slice(0, 2).map((alert) => {
+            const isRed = alert.status === 'over' || alert.status === 'below_goal';
+            return (
+              <div
+                key={alert.id}
+                className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-3 ${
+                  isRed
+                    ? 'border-ledger-crimson/35 bg-ledger-crimson-soft'
+                    : 'border-ledger-amber/35 bg-ledger-amber-soft'
+                }`}
               >
-                Review
-              </button>
-            </div>
-          ))}
+                <div className="min-w-0">
+                  <p
+                    className={`flex items-center gap-1.5 text-xs font-medium ${
+                      isRed ? 'text-ledger-crimson' : 'text-ledger-amber'
+                    }`}
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      {alert.status === 'below_goal'
+                        ? `Below goal · ${alert.pct}%`
+                        : alert.status === 'over'
+                        ? `Over budget · ${alert.pct}%`
+                        : `Near limit · ${alert.pct}%`}
+                    </span>
+                  </p>
+                  <p className="truncate text-sm font-medium text-ink">{alert.category}</p>
+                  <p className="font-mono text-xs tabular-nums text-ink-muted">
+                    {formatBDT(alert.spent)} / {formatBDT(alert.limit)}
+                    {alert.status === 'below_goal' ? ' min' : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('budgets')}
+                  className="text-xs font-medium text-ink hover:underline whitespace-nowrap shrink-0"
+                >
+                  Review
+                </button>
+              </div>
+            );
+          })}
           {upcomingBills.slice(0, 2).map((bill) => {
             const diff = daysBetweenStr(today, bill.nextDueDate);
             return (

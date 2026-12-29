@@ -19,7 +19,10 @@ import type {
   PrayerName,
   PrayerStatus,
   QuranLog,
+  ZakatCycle,
+  ZakatPayment,
 } from '../types/dunia';
+import { ZakatSection } from './ZakatSection';
 import {
   addDaysStr,
   BANGLADESH_CITIES,
@@ -50,6 +53,10 @@ interface IslamicViewProps {
   onAddHabit: (habit: CustomHabit) => void;
   onDeleteHabit: (id: string) => void;
   onToggleHabitLog: (habitId: string, date: string) => void;
+  onSaveZakatCycle: (cycle: ZakatCycle) => void;
+  onRecordZakatPayment: (cycle: ZakatCycle, payment: ZakatPayment, deductAccountId?: string) => void;
+  onRequestDeleteZakatPayment: (cycleId: string, payment: ZakatPayment) => void;
+  onNavigateAccounts: () => void;
 }
 
 export const IslamicView: React.FC<IslamicViewProps> = ({
@@ -67,6 +74,10 @@ export const IslamicView: React.FC<IslamicViewProps> = ({
   onAddHabit,
   onDeleteHabit,
   onToggleHabitLog,
+  onSaveZakatCycle,
+  onRecordZakatPayment,
+  onRequestDeleteZakatPayment,
+  onNavigateAccounts,
 }) => {
   const [selectedDate, setSelectedDate] = useState(todayStr());
   const [showPrayerSettings, setShowPrayerSettings] = useState(false);
@@ -237,8 +248,23 @@ export const IslamicView: React.FC<IslamicViewProps> = ({
           <span>Masjid streak: <strong className="font-mono text-ledger-green">{streaks.masjidStreak}d</strong></span>
           <span>Zero bad deeds: <strong className="font-mono text-ledger-green">{streaks.zeroBadDeedStreak}d</strong></span>
           <span>Quran streak: <strong className="font-mono text-ink">{streaks.quranStreak}d</strong></span>
+          <a
+            href="#zakat-ledger"
+            className="font-medium text-ledger-green hover:underline whitespace-nowrap shrink-0"
+          >
+            Zakat (2.5%) ↓
+          </a>
         </div>
       </section>
+
+      {/* Ramadan-to-Ramadan Zakat Auto-Calculator & Spending Ledger */}
+      <ZakatSection
+        state={state}
+        onSaveCycle={onSaveZakatCycle}
+        onRecordPayment={onRecordZakatPayment}
+        onRequestDeletePayment={onRequestDeleteZakatPayment}
+        onNavigateAccounts={onNavigateAccounts}
+      />
 
       {/* 5 Daily Prayers + City Presets & Manual Override + Silent Countdown */}
       <section className="rounded-lg border border-ledger bg-sheet p-5">
@@ -310,6 +336,29 @@ export const IslamicView: React.FC<IslamicViewProps> = ({
                   />
                 </div>
               ))}
+            </div>
+            <div className="mt-4 border-t border-ledger/70 pt-3">
+              <p className="mb-2 text-xs font-medium text-ink">
+                Mosque Jamat Times <span className="font-normal text-ink-muted">· Alerts 10 min before</span>
+              </p>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                {PRAYER_LIST.map((p) => (
+                  <div key={`jamat_${p.key}`}>
+                    <label className="block text-xs text-ink-muted">{p.label} Jamat</label>
+                    <input
+                      type="time"
+                      value={state.profile.jamatTimes?.[p.key] || ''}
+                      onChange={(e) => {
+                        const next = { ...(state.profile.jamatTimes || {}) };
+                        if (e.target.value) next[p.key] = e.target.value;
+                        else delete next[p.key];
+                        onUpdateProfile({ jamatTimes: next });
+                      }}
+                      className="mt-1 w-full rounded border border-ledger bg-sheet px-2 py-1.5 font-mono text-xs text-ink"
+                    />
+                  </div>
+                ))}
+              </div>
             </div>
             {Object.keys(state.profile.prayerOverrides).length > 0 && (
               <button

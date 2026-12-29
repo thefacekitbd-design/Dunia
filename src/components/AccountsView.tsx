@@ -50,6 +50,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
   const [counterparty, setCounterparty] = useState('');
   const [originalPrincipal, setOriginalPrincipal] = useState('');
   const [purchaseValue, setPurchaseValue] = useState('');
+  const [isZakatGold, setIsZakatGold] = useState(false);
   const [dueDate, setDueDate] = useState('');
   const [notes, setNotes] = useState('');
 
@@ -85,6 +86,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
     setCounterparty('');
     setOriginalPrincipal('');
     setPurchaseValue('');
+    setIsZakatGold(false);
     setDueDate('');
     setNotes('');
     setShowAccountForm(true);
@@ -99,6 +101,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
     setCounterparty(acc.counterparty || '');
     setOriginalPrincipal(acc.originalPrincipal ? String(acc.originalPrincipal) : '');
     setPurchaseValue(acc.purchaseValue ? String(acc.purchaseValue) : '');
+    setIsZakatGold(Boolean(acc.isZakatGold));
     setDueDate(acc.dueDate || '');
     setNotes(acc.notes || '');
     setShowAccountForm(true);
@@ -118,6 +121,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
       counterparty: counterparty.trim() || undefined,
       originalPrincipal: originalPrincipal ? Math.max(0, Number(originalPrincipal)) : undefined,
       purchaseValue: purchaseValue ? Math.max(0, Number(purchaseValue)) : undefined,
+      isZakatGold: accountClass === 'fixed_asset' ? isZakatGold : undefined,
       dueDate: dueDate || undefined,
       notes: notes.trim() || undefined,
       createdAt: editingAccount?.createdAt || now,
@@ -232,7 +236,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             </p>
           </div>
           <div className="text-left sm:text-right">
-            <p className="text-xs text-ink-muted">Reference liquid Zakat snapshot (2.5%)</p>
+            <p className="text-xs text-ink-muted">Reference Zakat snapshot (2.5% incl. gold)</p>
             <p className="mt-1 font-mono text-sm font-medium tabular-nums text-ledger-green">
               {formatBDT(bs.zakatEstimate)}
             </p>
@@ -403,17 +407,30 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
               </>
             )}
             {accountClass === 'fixed_asset' && (
-              <div>
-                <label className="block text-xs font-medium text-ink-muted">Purchase Value (৳)</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={purchaseValue}
-                  onChange={(e) => setPurchaseValue(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 font-mono text-sm text-ink focus:border-ledger-green focus:outline-none"
-                />
-              </div>
+              <>
+                <div>
+                  <label className="block text-xs font-medium text-ink-muted">Purchase Value (৳)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={purchaseValue}
+                    onChange={(e) => setPurchaseValue(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 font-mono text-sm text-ink focus:border-ledger-green focus:outline-none"
+                  />
+                </div>
+                <div className="flex items-end pb-1">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-ink">
+                    <input
+                      type="checkbox"
+                      checked={isZakatGold}
+                      onChange={(e) => setIsZakatGold(e.target.checked)}
+                      className="h-4 w-4 rounded border-ledger accent-ledger-green"
+                    />
+                    <span>Include as Zakat-eligible gold</span>
+                  </label>
+                </div>
+              </>
             )}
             {(accountClass === 'loan_given' ||
               accountClass === 'loan_from' ||
@@ -648,11 +665,14 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                     {ACCOUNT_CLASS_META[acc.accountClass].shortLabel} · {acc.channel}
                   </td>
                   <td className="px-4 py-3 text-xs text-ink-muted">
-                    {acc.counterparty ? `With ${acc.counterparty}` : ''}
-                    {acc.counterparty && acc.dueDate ? ' · ' : ''}
-                    {acc.dueDate ? `Due ${formatShortDate(acc.dueDate)}` : ''}
-                    {acc.purchaseValue ? `Bought ${formatBDT(acc.purchaseValue)}` : ''}
-                    {!acc.counterparty && !acc.dueDate && !acc.purchaseValue ? '—' : ''}
+                    {[
+                      acc.counterparty ? `With ${acc.counterparty}` : '',
+                      acc.dueDate ? `Due ${formatShortDate(acc.dueDate)}` : '',
+                      acc.purchaseValue ? `Bought ${formatBDT(acc.purchaseValue)}` : '',
+                      acc.accountClass === 'fixed_asset' && acc.isZakatGold ? 'Zakat gold' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ') || '—'}
                   </td>
                   <td
                     className={`px-4 py-3 text-right font-mono font-medium tabular-nums ${

@@ -79,6 +79,7 @@ export interface UserProfile {
   criticalThreshold: number; // % e.g. 100
   city: BangladeshCity;
   prayerOverrides: PrayerOverrides;
+  jamatTimes?: PrayerOverrides; // Mosque Jamat times (HH:mm) for 10-min pre-alert
   prayerLeadMinutes: number; // visual alert before prayer
   dailyQuranMinutesTarget: number;
   dailyHifzVersesTarget: number;
@@ -96,6 +97,7 @@ export interface Account {
   originalPrincipal?: number; // For loans
   counterparty?: string; // For loans given/from
   purchaseValue?: number; // For fixed assets
+  isZakatGold?: boolean; // Fixed assets included as Zakat-eligible gold
   dueDate?: string; // YYYY-MM-DD (optional)
   notes?: string;
   createdAt: string;
@@ -125,6 +127,7 @@ export interface Budget {
   category: string;
   limit: number;
   cautionThreshold: number; // %
+  isMinimumGoal?: boolean; // True for Sadaka & Charity — red & alerted until reached, green once met/exceeded
 }
 
 export interface TaskItem {
@@ -282,6 +285,63 @@ export interface FocusSession {
   createdAt: string;
 }
 
+export type ZakatGoldUnit = 'vori' | 'gram';
+
+export type ZakatPaymentCategory =
+  | 'poor_miskeen'
+  | 'relatives'
+  | 'orphanage_madrasah'
+  | 'mosque_charity'
+  | 'medical'
+  | 'other';
+
+export interface ZakatLiability {
+  id: string;
+  label: string;
+  amount: number;
+}
+
+export interface ZakatBreakdownSnapshot {
+  currentAssets: number;
+  savings: number;
+  loansGiven: number;
+  taggedGoldAssets: number;
+  manualGoldValue: number;
+  grossAssets: number;
+  loansFromOthers: number;
+  extraLiabilitiesTotal: number;
+  totalDeductions: number;
+  zakatEligibleBase: number;
+  zakatDue: number;
+}
+
+export interface ZakatPayment {
+  id: string;
+  date: string; // YYYY-MM-DD
+  recipient: string;
+  category: ZakatPaymentCategory;
+  amount: number;
+  note?: string;
+  linkedAccountId?: string;
+  linkedTxId?: string;
+}
+
+export interface ZakatCycle {
+  id: string;
+  label: string; // e.g., "Ramadan 1447 → Ramadan 1448"
+  hijriYear: number;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  goldWeight: number;
+  goldUnit: ZakatGoldUnit;
+  goldRatePerUnit: number; // BDT per vori or per gram
+  extraLiabilities: ZakatLiability[];
+  isLocked: boolean;
+  lockedAt?: string;
+  lockedBreakdown?: ZakatBreakdownSnapshot;
+  payments: ZakatPayment[];
+}
+
 export interface DuniaState {
   version: number;
   updatedAt: string;
@@ -303,4 +363,5 @@ export interface DuniaState {
   opportunityItems: OpportunityScenarioItem[];
   opportunityDecisions: OpportunityDecision[];
   focusSessions: FocusSession[];
+  zakatCycles?: ZakatCycle[];
 }

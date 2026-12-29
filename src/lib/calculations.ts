@@ -2,6 +2,7 @@ import type {
   Account,
   AccountClass,
   BangladeshCity,
+  Budget,
   DuniaState,
   MuhasabahLog,
   OpportunityScenarioItem,
@@ -13,6 +14,10 @@ import type {
   RecurringBill,
   RewardMilestone,
   TaskItem,
+  Transaction,
+  ZakatBreakdownSnapshot,
+  ZakatCycle,
+  ZakatPaymentCategory,
 } from '../types/dunia';
 
 export const ACCOUNT_CLASS_META: Record<
@@ -331,6 +336,7 @@ export interface PrayerWindowInfo {
   secondsLeft: number; // time until next prayer (if active) or until start (if upcoming)
   timeLeftLabel: string;
   isUrgent: boolean;
+  isTomorrow?: boolean;
 }
 
 const formatCompactDuration = (totalSeconds: number): string => {
@@ -360,29 +366,34 @@ export const getPrayerWindowsInfo = (
     return (h || 0) * 3600 + (m || 0) * 60;
   });
 
-  return PRAYER_LIST.map((p, idx) => {
-    const startSec = secs[idx];
-    const endSec = idx < PRAYER_LIST.length - 1 ? secs[idx + 1] : secs[0] + 86400;
-
-    if (nowSec < startSec) {
-      const secondsLeft = startSec - nowSec;
-      return {
-        key: p.key,
-        label: p.label,
-        timeHHMM: times[p.key],
-        state: 'upcoming',
-        remainingPct: 100,
-        secondsLeft,
-        timeLeftLabel: `In ${formatCompactDuration(secondsLeft)}`,
-        isUrgent: false,
-      };
+  // Determine currently running prayer index (before Fajr, yesterday's Isha is still running)
+  let activeIdx = PRAYER_LIST.length - 1;
+  for (let i = 0; i < PRAYER_LIST.length; i++) {
+    if (nowSec >= secs[i]) {
+      activeIdx = i;
     }
+  }
 
-    if (nowSec >= startSec && nowSec < endSec) {
+  // Rotate starting at the running prayer followed by the next 4 prayers in serial
+  const ordered: PrayerWindowInfo[] = [];
+  for (let offset = 0; offset < PRAYER_LIST.length; offset++) {
+    const idx = (activeIdx + offset) % PRAYER_LIST.length;
+    const p = PRAYER_LIST[idx];
+
+    if (offset === 0) {
+      // Currently running prayer window
+      const beforeFajr = nowSec < secs[0];
+      const startSec = beforeFajr ? secs[PRAYER_LIST.length - 1] - 86400 : secs[idx];
+      const endSec = beforeFajr
+        ? secs[0]
+        : idx < PRAYER_LIST.length - 1
+        ? secs[idx + 1]
+        : secs[0] + 86400;
       const total = Math.max(1, endSec - startSec);
-      const secondsLeft = endSec - nowSec;
+      const secondsLeft = Math.max(0, endSec - nowSec);
       const remainingPct = clamp((secondsLeft / total) * 100, 0, 100);
-      return {
+
+      ordered.push({
         key: p.key,
         label: p.label,
         timeHHMM: times[p.key],
@@ -391,20 +402,138 @@ export const getPrayerWindowsInfo = (
         secondsLeft,
         timeLeftLabel: `${formatFullCountdown(secondsLeft)} left`,
         isUrgent: secondsLeft <= 20 * 60,
-      };
-    }
+        isTomorrow: false,
+      });
+    } else {
+      // Next 4 upcoming prayers in serial (wrap into tomorrow when start <= nowSec)
+      const isTomorrow = secs[idx] <= nowSec;
+      const targetSec = isTomorrow ? secs[idx] + 86400 : secs[idx];
+      const secondsLeft = Math.max(0, targetSec - nowSec);
 
+      ordered.push({
+        key: p.key,
+        label: p.label,
+        timeHHMM: times[p.key],
+        state: 'upcoming',
+        remainingPct: 100,
+        secondsLeft,
+        timeLeftLabel: `In ${formatCompactDuration(secondsLeft)}`,
+        isUrgent: false,
+        isTomorrow,
+      });
+    }
+  }
+
+  return ordered;
+};
+
+export interface JamatAlertInfo {
+  key: PrayerName;
+  label: string;
+  jamatHHMM: string;
+  secondsLeft: number;
+  countdownStr: string;
+  isNow: boolean;
+}
+
+export const getUpcomingJamatAlerts = (
+  jamatTimes: PrayerOverrides | undefined,
+  now: Date = new Date(),
+  leadMinutes = 10
+): JamatAlertInfo[] => {
+  if (!jamatTimes) return [];
+  const nowSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+  const leadSec = Math.max(1, leadMinutes) * 60;
+  const alerts: JamatAlertInfo[] = [];
+
+  for (const p of PRAYER_LIST) {
+    const val = jamatTimes[p.key];
+    if (!val || !val.includes(':')) continue;
+    const [h, m] = val.split(':').map(Number);
+    if (!Number.isFinite(h) || !Number.isFinite(m)) continue;
+    const targetSec = h * 3600 + m * 60;
+    let diff = targetSec - nowSec;
+    // Handle midnight rollover (e.g., 23:55 checking 00:02 Jamat)
+    if (diff < -12 * 3600) diff += 86400;
+
+    if (diff >= -120 && diff <= leadSec) {
+      const clamped = Math.max(0, diff);
+      const mins = Math.floor(clamped / 60);
+      const secs = clamped % 60;
+      alerts.push({
+        key: p.key,
+        label: p.label,
+        jamatHHMM: val,
+        secondsLeft: clamped,
+        countdownStr: `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`,
+        isNow: diff <= 30,
+      });
+    }
+  }
+
+  return alerts.sort((a, b) => a.secondsLeft - b.secondsLeft);
+};
+
+// Sadaka & Charity budgets are minimum goals (red & alerted until reached, green once met/exceeded)
+const MIN_GOAL_PATTERN = /\b(sadaka|sadakah|sadaqa|sadaqah|charity|zakat|donation|donations)\b/i;
+
+export const isMinimumGoalBudget = (budget: Pick<Budget, 'category' | 'isMinimumGoal'>): boolean => {
+  if (typeof budget.isMinimumGoal === 'boolean') return budget.isMinimumGoal;
+  return MIN_GOAL_PATTERN.test(budget.category || '');
+};
+
+export const computeBudgetSpent = (
+  transactions: Transaction[],
+  month: string,
+  budget: Pick<Budget, 'category' | 'isMinimumGoal'>
+): number => {
+  const target = budget.category.trim().toLowerCase();
+  const isCharityGoal =
+    isMinimumGoalBudget(budget) &&
+    /\b(sadaka|sadakah|sadaqa|sadaqah|charity)\b/i.test(budget.category || '');
+  const includesZakatWord = /\bzakat\b/i.test(budget.category || '');
+
+  return transactions
+    .filter((tx) => {
+      if (tx.type !== 'expense' || !tx.date.startsWith(month)) return false;
+      const txCat = tx.category.trim().toLowerCase();
+      if (txCat === target) return true;
+      if (isCharityGoal && tx.outflowStyle === 'sadaka') {
+        if (!includesZakatWord && txCat === 'zakat') return false;
+        return true;
+      }
+      return false;
+    })
+    .reduce((sum, tx) => sum + tx.amount, 0);
+};
+
+export type BudgetStatusKind = 'over' | 'caution' | 'below_goal' | 'goal_met' | 'nominal';
+
+export const getBudgetStatus = (
+  budget: Pick<Budget, 'category' | 'limit' | 'cautionThreshold' | 'isMinimumGoal'>,
+  spent: number
+): { pct: number; isMinGoal: boolean; status: BudgetStatusKind; isAlert: boolean } => {
+  const pct = budget.limit > 0 ? Math.round((spent / budget.limit) * 100) : 0;
+  const isMinGoal = isMinimumGoalBudget(budget);
+
+  if (isMinGoal) {
+    const met = budget.limit > 0 ? spent >= budget.limit : true;
     return {
-      key: p.key,
-      label: p.label,
-      timeHHMM: times[p.key],
-      state: 'passed',
-      remainingPct: 0,
-      secondsLeft: 0,
-      timeLeftLabel: 'Passed',
-      isUrgent: false,
+      pct,
+      isMinGoal: true,
+      status: met ? 'goal_met' : 'below_goal',
+      isAlert: !met,
     };
-  });
+  }
+
+  const status: BudgetStatusKind =
+    pct >= 100 ? 'over' : pct >= (budget.cautionThreshold || 80) ? 'caution' : 'nominal';
+  return {
+    pct,
+    isMinGoal: false,
+    status,
+    isAlert: status !== 'nominal',
+  };
 };
 
 // Net worth & 6-class balance sheet summary
@@ -413,6 +542,7 @@ export interface BalanceSheetSummary {
   currentAssets: number;
   savings: number;
   fixedAssets: number;
+  taggedGoldAssets: number;
   loansGiven: number;
   loansFromOthers: number;
   incomeAccountsTotal: number;
@@ -433,8 +563,13 @@ export const computeBalanceSheet = (accounts: Account[]): BalanceSheetSummary =>
     loan_from: 0,
   };
 
+  let taggedGoldAssets = 0;
+
   for (const acc of accounts) {
     byClass[acc.accountClass] = (byClass[acc.accountClass] || 0) + (acc.balance || 0);
+    if (acc.accountClass === 'fixed_asset' && acc.isZakatGold) {
+      taggedGoldAssets += acc.balance || 0;
+    }
   }
 
   const currentAssets = byClass.current_asset;
@@ -445,7 +580,10 @@ export const computeBalanceSheet = (accounts: Account[]): BalanceSheetSummary =>
   const totalAssets = currentAssets + savings + fixedAssets + loansGiven;
   const totalDebt = loansFromOthers;
   const netWorth = totalAssets - totalDebt;
-  const zakatEligibleBase = Math.max(0, currentAssets + savings + loansGiven - loansFromOthers);
+  const zakatEligibleBase = Math.max(
+    0,
+    currentAssets + savings + taggedGoldAssets + loansGiven - loansFromOthers
+  );
   const zakatEstimate = zakatEligibleBase * 0.025;
 
   return {
@@ -453,6 +591,7 @@ export const computeBalanceSheet = (accounts: Account[]): BalanceSheetSummary =>
     currentAssets,
     savings,
     fixedAssets,
+    taggedGoldAssets,
     loansGiven,
     loansFromOthers,
     incomeAccountsTotal: byClass.income,
@@ -720,3 +859,146 @@ export const getDueReminders = (tasks: TaskItem[], now: Date = new Date()): Task
     return nowMs >= triggerMs && nowMs - remTime < 86400000;
   });
 };
+
+// =========================================================================
+// Ramadan-to-Ramadan Zakat Helpers (2.5% auto-calculation, no Nisab gate)
+// =========================================================================
+
+export const GRAMS_PER_VORI = 11.664;
+
+export const ZAKAT_CATEGORY_LABEL: Record<ZakatPaymentCategory, string> = {
+  poor_miskeen: 'Poor & Miskeen',
+  relatives: 'Family / Relatives',
+  orphanage_madrasah: 'Orphanage / Madrasah',
+  mosque_charity: 'Mosque / Charity',
+  medical: 'Medical Aid',
+  other: 'Other Eligible',
+};
+
+const getIslamicFormatter = (): Intl.DateTimeFormat | null => {
+  try {
+    return new Intl.DateTimeFormat('en-u-ca-islamic-umalqura', {
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+    });
+  } catch {
+    try {
+      return new Intl.DateTimeFormat('en-u-ca-islamic', {
+        year: 'numeric',
+        month: 'numeric',
+        day: 'numeric',
+      });
+    } catch {
+      return null;
+    }
+  }
+};
+
+export const getHijriParts = (date: Date): { year: number; month: number; day: number } => {
+  const fmt = getIslamicFormatter();
+  if (!fmt) {
+    // Simple approximate Hijri conversion fallback if Intl islamic calendar is unavailable
+    const jd = Math.floor(date.getTime() / 86400000) + 2440588;
+    const l = jd - 1948440 + 10632;
+    const n = Math.floor((l - 1) / 10631);
+    const l2 = l - 10631 * n + 354;
+    const j =
+      Math.floor((10985 - l2) / 5316) * Math.floor((50 * l2) / 17719) +
+      Math.floor(l2 / 5670) * Math.floor((43 * l2) / 15238);
+    const l3 =
+      l2 -
+      Math.floor((30 - j) / 15) * Math.floor((17719 * j) / 50) -
+      Math.floor(j / 16) * Math.floor((15238 * j) / 43) +
+      29;
+    const month = Math.floor((24 * l3) / 709);
+    const day = l3 - Math.floor((709 * month) / 24);
+    const year = 30 * n + j - 30;
+    return { year, month, day };
+  }
+  const parts = fmt.formatToParts(date);
+  const year = parseInt(parts.find((p) => p.type === 'year')?.value || '1447', 10);
+  const month = parseInt(parts.find((p) => p.type === 'month')?.value || '1', 10);
+  const day = parseInt(parts.find((p) => p.type === 'day')?.value || '1', 10);
+  return { year, month, day };
+};
+
+export const estimateRamadanStartYMD = (targetHijriYear: number): string => {
+  // Anchor roughly using mean Hijri year length (354.367 days) from current Hijri date
+  const now = new Date();
+  const cur = getHijriParts(now);
+  const daysFromNow = Math.round(
+    (targetHijriYear - cur.year) * 354.367 + (9 - cur.month) * 29.53 + (1 - cur.day)
+  );
+  const probe = new Date(now.getTime() + daysFromNow * 86400000);
+  // Refine within a ±20 day window to hit exact 1 Ramadan
+  for (let offset = -20; offset <= 20; offset++) {
+    const candidate = new Date(probe.getTime() + offset * 86400000);
+    const h = getHijriParts(candidate);
+    if (h.year === targetHijriYear && h.month === 9 && h.day === 1) {
+      return todayStr(candidate);
+    }
+  }
+  return todayStr(probe);
+};
+
+export const createDefaultZakatCycle = (
+  hijriYearOverride?: number,
+  defaultGoldRate = 0,
+  defaultGoldUnit: 'vori' | 'gram' = 'vori'
+): ZakatCycle => {
+  const now = new Date();
+  const cur = getHijriParts(now);
+  // Active Ramadan-to-Ramadan year: if before Ramadan (months 1-8), use previous year's Ramadan -> current year's Ramadan
+  const startHijriYear =
+    hijriYearOverride ?? (cur.month < 9 ? cur.year - 1 : cur.year);
+  const startDate = estimateRamadanStartYMD(startHijriYear);
+  const endDate = estimateRamadanStartYMD(startHijriYear + 1);
+  return {
+    id: createId('zak'),
+    label: `Ramadan ${startHijriYear} → Ramadan ${startHijriYear + 1}`,
+    hijriYear: startHijriYear,
+    startDate,
+    endDate,
+    goldWeight: 0,
+    goldUnit: defaultGoldUnit,
+    goldRatePerUnit: defaultGoldRate,
+    extraLiabilities: [],
+    isLocked: false,
+    payments: [],
+  };
+};
+
+export const computeZakatBreakdown = (
+  accounts: Account[],
+  cycle: Pick<ZakatCycle, 'goldWeight' | 'goldUnit' | 'goldRatePerUnit' | 'extraLiabilities'>
+): ZakatBreakdownSnapshot => {
+  const bs = computeBalanceSheet(accounts);
+  const weight = Math.max(0, Number(cycle.goldWeight) || 0);
+  const rate = Math.max(0, Number(cycle.goldRatePerUnit) || 0);
+  const manualGoldValue = Math.round(weight * rate);
+  const grossAssets =
+    bs.currentAssets + bs.savings + bs.loansGiven + bs.taggedGoldAssets + manualGoldValue;
+  const extraLiabilitiesTotal = (cycle.extraLiabilities || []).reduce(
+    (sum, item) => sum + Math.max(0, Number(item.amount) || 0),
+    0
+  );
+  const totalDeductions = bs.loansFromOthers + extraLiabilitiesTotal;
+  const zakatEligibleBase = Math.max(0, grossAssets - totalDeductions);
+  const zakatDue = Math.round(zakatEligibleBase * 0.025);
+
+  return {
+    currentAssets: bs.currentAssets,
+    savings: bs.savings,
+    loansGiven: bs.loansGiven,
+    taggedGoldAssets: bs.taggedGoldAssets,
+    manualGoldValue,
+    grossAssets,
+    loansFromOthers: bs.loansFromOthers,
+    extraLiabilitiesTotal,
+    totalDeductions,
+    zakatEligibleBase,
+    zakatDue,
+  };
+};
+

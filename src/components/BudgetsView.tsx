@@ -12,10 +12,13 @@ import {
 import { AlertTriangle, Download, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { Budget, DuniaState } from '../types/dunia';
 import {
+  computeBudgetSpent,
   createId,
   downloadCsv,
   formatBDT,
   formatBDTCompact,
+  getBudgetStatus,
+  isMinimumGoalBudget,
   monthStr,
   todayStr,
 } from '../lib/calculations';
@@ -37,29 +40,21 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
   const [category, setCategory] = useState('');
   const [limit, setLimit] = useState('');
   const [cautionThreshold, setCautionThreshold] = useState(String(state.profile.cautionThreshold || 80));
+  const [isMinimumGoal, setIsMinimumGoal] = useState(false);
 
   const budgetRows = useMemo(() => {
     return state.budgets
       .filter((b) => b.month === selectedMonth)
       .map((b) => {
-        const spent = state.transactions
-          .filter(
-            (tx) =>
-              tx.type === 'expense' &&
-              tx.date.startsWith(selectedMonth) &&
-              tx.category.toLowerCase() === b.category.toLowerCase()
-          )
-          .reduce((s, tx) => s + tx.amount, 0);
-        const pct = b.limit > 0 ? Math.round((spent / b.limit) * 100) : 0;
-        const status =
-          pct >= 100
-            ? 'over'
-            : pct >= (b.cautionThreshold || 80)
-            ? 'caution'
-            : 'nominal';
-        return { ...b, spent, remaining: b.limit - spent, pct, status };
+        const spent = computeBudgetSpent(state.transactions, selectedMonth, b);
+        const { pct, isMinGoal, status, isAlert } = getBudgetStatus(b, spent);
+        return { ...b, spent, remaining: b.limit - spent, pct, isMinGoal, status, isAlert };
       })
-      .sort((a, b) => b.pct - a.pct);
+      .sort((a, b) => {
+        // Put active alerts at the top (below-goal minimum goals & over-limit budgets)
+        if (a.isAlert !== b.isAlert) return a.isAlert ? -1 : 1;
+        return b.pct - a.pct;
+      });
   }, [state.budgets, state.transactions, selectedMonth]);
 
   const totals = useMemo(() => {
@@ -72,13 +67,14 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
     };
   }, [budgetRows, state.profile.bonusBudgetUnlocked]);
 
-  const alerts = budgetRows.filter((b) => b.status !== 'nominal');
+  const alerts = budgetRows.filter((b) => b.isAlert);
 
   const openCreateForm = () => {
     setEditingId(null);
     setCategory('');
     setLimit('');
     setCautionThreshold(String(state.profile.cautionThreshold || 80));
+    setIsMinimumGoal(false);
     setShowForm(true);
   };
 
@@ -88,6 +84,7 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
     setCategory(b.category);
     setLimit(String(b.limit));
     setCautionThreshold(String(b.cautionThreshold || 80));
+    setIsMinimumGoal(isMinimumGoalBudget(b));
     setShowForm(true);
   };
 
@@ -97,18 +94,21 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
     setCategory('');
     setLimit('');
     setCautionThreshold(String(state.profile.cautionThreshold || 80));
+    setIsMinimumGoal(false);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const numLimit = Number(limit);
     if (!category.trim() || !numLimit || numLimit <= 0) return;
+    const minGoalFlag = isMinimumGoal || isMinimumGoalBudget({ category: category.trim() });
     onSaveBudget({
       id: editingId || createId('bud'),
       month: selectedMonth,
       category: category.trim(),
       limit: numLimit,
       cautionThreshold: Math.min(99, Math.max(50, Number(cautionThreshold) || 80)),
+      isMinimumGoal: minGoalFlag ? true : undefined,
     });
     handleCloseForm();
   };
@@ -116,15 +116,26 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
   const handleExportCsv = () => {
     downloadCsv(
       `dunia-budgets-${selectedMonth}-${todayStr()}.csv`,
-      ['Month', 'Category', 'Limit (BDT)', 'Spent (BDT)', 'Remaining (BDT)', 'Usage %', 'Status'],
+      ['Month', 'Category', 'Type', 'Target / Limit (BDT)', 'Actual (BDT)', 'Difference (BDT)', 'Usage %', 'Status'],
       budgetRows.map((b) => [
         b.month,
         b.category,
+        b.isMinGoal ? 'Minimum Goal' : 'Max Limit',
         b.limit,
         b.spent,
-        b.remaining,
+        b.isMinGoal ? b.spent - b.limit : b.remaining,
         `${b.pct}%`,
-        b.status === 'over' ? 'Over budget' : b.status === 'caution' ? 'Near limit' : 'On track',
+        b.status === 'below_goal'
+          ? 'Below goal'
+          : b.status === 'goal_met'
+          ? b.spent > b.limit
+            ? 'Goal exceeded'
+            : 'Goal reached'
+          : b.status === 'over'
+          ? 'Over budget'
+          : b.status === 'caution'
+          ? 'Near limit'
+          : 'On track',
       ])
     );
   };
@@ -179,13 +190,21 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                 type="text"
                 required
                 value={category}
-                onChange={(e) => setCategory(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCategory(val);
+                  if (!editingId && isMinimumGoalBudget({ category: val })) {
+                    setIsMinimumGoal(true);
+                  }
+                }}
                 placeholder="Groceries, Rent, Sadaka..."
                 className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-ink-muted">Monthly Limit (৳)</label>
+              <label className="block text-xs font-medium text-ink-muted">
+                {isMinimumGoal ? 'Monthly Minimum Goal (৳)' : 'Monthly Limit (৳)'}
+              </label>
               <input
                 type="number"
                 required
@@ -201,12 +220,24 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                 type="number"
                 min="50"
                 max="99"
+                disabled={isMinimumGoal}
                 value={cautionThreshold}
                 onChange={(e) => setCautionThreshold(e.target.value)}
-                className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 font-mono text-sm text-ink focus:border-ledger-green focus:outline-none"
+                className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 font-mono text-sm text-ink focus:border-ledger-green focus:outline-none disabled:opacity-50"
               />
             </div>
           </div>
+          <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs text-ink">
+            <input
+              type="checkbox"
+              checked={isMinimumGoal}
+              onChange={(e) => setIsMinimumGoal(e.target.checked)}
+              className="h-4 w-4 rounded border-ledger accent-ledger-green"
+            />
+            <span>
+              Minimum giving goal (red &amp; alerted until reached; green once met or exceeded)
+            </span>
+          </label>
           <div className="mt-4 flex justify-end gap-2">
             <button
               type="button"
@@ -252,21 +283,37 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
       </section>
 
       {/* Budget Alerts */}
-      {alerts.length > 0 && (
-        <section className="rounded-lg border border-ledger-amber/35 bg-ledger-amber-soft p-4">
-          <p className="flex items-center gap-2 text-xs font-semibold text-ledger-amber">
-            <AlertTriangle className="h-4 w-4" />
-            <span>{alerts.length} budget alert{alerts.length > 1 ? 's' : ''} active</span>
-          </p>
-          <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-ink">
-            {alerts.map((a) => (
-              <span key={a.id} className="font-mono tabular-nums">
-                {a.category}: {a.pct}% ({formatBDT(a.spent)} / {formatBDT(a.limit)})
-              </span>
-            ))}
-          </div>
-        </section>
-      )}
+      {alerts.length > 0 && (() => {
+        const hasSevere = alerts.some((a) => a.status === 'over' || a.status === 'below_goal');
+        return (
+          <section
+            className={`rounded-lg border p-4 ${
+              hasSevere
+                ? 'border-ledger-crimson/35 bg-ledger-crimson-soft'
+                : 'border-ledger-amber/35 bg-ledger-amber-soft'
+            }`}
+          >
+            <p
+              className={`flex items-center gap-2 text-xs font-semibold ${
+                hasSevere ? 'text-ledger-crimson' : 'text-ledger-amber'
+              }`}
+            >
+              <AlertTriangle className="h-4 w-4" />
+              <span>{alerts.length} budget alert{alerts.length > 1 ? 's' : ''} active</span>
+            </p>
+            <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-ink">
+              {alerts.map((a) => (
+                <span key={a.id} className="font-mono tabular-nums">
+                  {a.category}:{' '}
+                  {a.status === 'below_goal'
+                    ? `Below goal · ${a.pct}% (${formatBDT(a.spent)} / ${formatBDT(a.limit)} min)`
+                    : `${a.pct}% (${formatBDT(a.spent)} / ${formatBDT(a.limit)})`}
+                </span>
+              ))}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Visual Chart + Envelopes */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -336,17 +383,30 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                 <div key={b.id} className="py-3.5">
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <p className="text-sm font-medium text-ink">{b.category}</p>
+                      <p className="text-sm font-medium text-ink">
+                        {b.category}
+                        {b.isMinGoal && (
+                          <span className="ml-1.5 text-[11px] font-normal text-ink-muted">
+                            · Min goal
+                          </span>
+                        )}
+                      </p>
                       <p
                         className={`text-xs ${
-                          b.status === 'over'
-                            ? 'text-ledger-crimson'
+                          b.status === 'over' || b.status === 'below_goal'
+                            ? 'text-ledger-crimson font-medium'
                             : b.status === 'caution'
                             ? 'text-ledger-amber'
-                            : 'text-ledger-green'
+                            : 'text-ledger-green font-medium'
                         }`}
                       >
-                        {b.status === 'over'
+                        {b.status === 'below_goal'
+                          ? `Below goal · ${b.pct}% (${formatBDT(b.limit - b.spent)} left)`
+                          : b.status === 'goal_met'
+                          ? b.spent > b.limit
+                            ? `Goal exceeded · ${b.pct}% (+${formatBDT(b.spent - b.limit)})`
+                            : `Goal reached · 100%`
+                          : b.status === 'over'
                           ? `Over budget · ${b.pct}%`
                           : b.status === 'caution'
                           ? `Near limit · ${b.pct}%`
@@ -386,7 +446,7 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                       style={{
                         width: `${Math.min(100, b.pct)}%`,
                         backgroundColor:
-                          b.status === 'over'
+                          b.status === 'over' || b.status === 'below_goal'
                             ? '#B91C1C'
                             : b.status === 'caution'
                             ? '#B45309'
