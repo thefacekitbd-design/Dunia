@@ -37,8 +37,6 @@ export default defineConfig(() => {
         'react-dom/client',
         'lucide-react',
         'recharts',
-        'firebase/app',
-        'firebase/auth',
       ],
     },
     resolve: {

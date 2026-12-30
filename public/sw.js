@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dunia-pwa-v3';
+const CACHE_NAME = 'dunia-pwa-v4';
 const OFFLINE_URL = '/index.html';
 
 const APP_SHELL_ASSETS = [
@@ -17,10 +17,6 @@ const BYPASS_HOSTS = [
   'googleapis.com',
   'accounts.google.com',
   'oauth2.googleapis.com',
-  'identitytoolkit.googleapis.com',
-  'securetoken.googleapis.com',
-  'firebaseapp.com',
-  'firebaseio.com',
   'gstatic.com',
 ];
 

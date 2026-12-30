@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { User } from 'firebase/auth';
 import {
   BarChart3,
   Bell,
@@ -61,7 +60,13 @@ import {
   todayStr,
 } from './lib/calculations';
 import { createEmptyState, createSampleState, migrateStateToV2 } from './lib/defaults';
-import { clearAccessToken, googleSignIn, initAuth, logout } from './lib/driveAuth';
+import {
+  clearAccessToken,
+  googleSignIn,
+  initAuth,
+  logout,
+  type GoogleDriveUser,
+} from './lib/driveAuth';
 import {
   createLedgerOnDrive,
   deleteLedgerFromDrive,
@@ -100,7 +105,7 @@ const NAV_ITEMS: { id: ActiveView; label: string; icon: React.ComponentType<{ cl
 export default function App() {
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [needsAuth, setNeedsAuth] = useState(true);
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<GoogleDriveUser | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
@@ -184,7 +189,7 @@ export default function App() {
     []
   );
 
-  // Initialize Firebase Auth state gate
+  // Initialize Google Identity Services popup flow (no persisted tokens or redirects)
   useEffect(() => {
     const unsubscribe = initAuth(
       (signedInUser, accessToken) => {
@@ -214,8 +219,12 @@ export default function App() {
       setToken(result.accessToken);
       setNeedsAuth(false);
       await loadFromDrive(result.accessToken, result.user.displayName || 'My Ledger');
-    } catch {
-      setAuthNotice('Sign-in was cancelled or blocked. Please allow pop-ups and try again.');
+    } catch (err) {
+      setAuthNotice(
+        err instanceof Error
+          ? err.message
+          : 'Sign-in was cancelled or blocked. Please allow pop-ups and try again.'
+      );
     } finally {
       setIsLoggingIn(false);
     }
