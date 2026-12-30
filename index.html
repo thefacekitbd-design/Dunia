@@ -35,5 +35,19 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      if ('serviceWorker' in navigator) {
+        var registerSW = function () {
+          navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () {
+            // Ignore registration failures in unsupported or restricted preview contexts
+          });
+        };
+        if (document.readyState === 'complete') {
+          registerSW();
+        } else {
+          window.addEventListener('load', registerSW, { once: true });
+        }
+      }
+    </script>
   </body>
 </html>
