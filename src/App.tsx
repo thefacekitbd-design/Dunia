@@ -681,9 +681,16 @@ export default function App() {
         }`}
       >
         <div className="flex items-center justify-between border-b border-ledger px-5 py-4">
-          <span className="font-serif text-2xl font-semibold tracking-tight text-ink">
-            Dunia
-          </span>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/logo.png"
+              alt="Dunia logo"
+              className="h-8 w-8 shrink-0 object-contain"
+            />
+            <span className="font-serif text-2xl font-semibold tracking-tight text-ink">
+              Dunia
+            </span>
+          </div>
           <button
             type="button"
             onClick={() => setMobileNavOpen(false)}

@@ -1,10 +1,11 @@
-const CACHE_NAME = 'dunia-pwa-v1';
+const CACHE_NAME = 'dunia-pwa-v2';
 
 const APP_SHELL_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/icon.svg',
+  '/logo.png',
+  '/favicon-64x64.png',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
   '/pwa-maskable-512x512.png',
@@ -34,6 +35,12 @@ function shouldBypass(url) {
   }
   return false;
 }
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

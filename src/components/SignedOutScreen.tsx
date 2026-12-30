@@ -15,9 +15,12 @@ export const SignedOutScreen: React.FC<SignedOutScreenProps> = ({
   return (
     <div className="min-h-screen bg-paper text-ink flex flex-col justify-between px-6 py-10 md:px-12">
       <header className="mx-auto flex w-full max-w-5xl items-center justify-between gap-8 border-b border-ledger pb-5">
-        <span className="font-serif text-2xl font-semibold tracking-tight text-ink whitespace-nowrap shrink-0">
-          Dunia
-        </span>
+        <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+          <img src="/logo.png" alt="Dunia logo" className="h-9 w-9 shrink-0 object-contain" />
+          <span className="font-serif text-2xl font-semibold tracking-tight text-ink">
+            Dunia
+          </span>
+        </div>
         <span className="text-xs text-ink-muted whitespace-nowrap shrink-0">
           Personal Ledger &amp; Daily Journal
         </span>
