@@ -1,0 +1,40 @@
+{
+  "id": "/",
+  "name": "Dunia — Islamic Life & Personal Finance Ledger",
+  "short_name": "Dunia",
+  "description": "Track your balance sheet, budgets, Zakat, daily prayers, Quran reading, Muhasabah deeds, and tasks synced to Google Drive.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#1F4E3D",
+  "background_color": "#F6F4EF",
+  "lang": "en",
+  "categories": ["finance", "lifestyle", "productivity"],
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

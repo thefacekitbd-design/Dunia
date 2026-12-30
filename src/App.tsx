@@ -81,6 +81,7 @@ import { OpportunityView } from './components/OpportunityView';
 import { AnalyticsView } from './components/AnalyticsView';
 import { SettingsView } from './components/SettingsView';
 import { QuickAddDrawer, QuickAddTab } from './components/QuickAddDrawer';
+import { PWAInstallButton } from './components/PWAInstallButton';
 
 const NAV_ITEMS: { id: ActiveView; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -723,6 +724,7 @@ export default function App() {
           <p className="truncate text-[11px]">
             {isSyncing ? 'Syncing Drive...' : driveError ? 'Sync issue' : 'Synced to Google Drive'}
           </p>
+          <PWAInstallButton />
         </div>
       </aside>
 
