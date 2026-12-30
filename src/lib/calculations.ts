@@ -1,9 +1,14 @@
 import type {
   Account,
   AccountClass,
+  AccountSubType,
   BangladeshCity,
   Budget,
+  CurrentAssetSubType,
   DuniaState,
+  FixedAssetSubType,
+  LiabilitySubType,
+  LoanTerm,
   MuhasabahLog,
   OpportunityScenarioItem,
   OutflowStyle,
@@ -22,44 +27,80 @@ import type {
 
 export const ACCOUNT_CLASS_META: Record<
   AccountClass,
-  { label: string; shortLabel: string; group: 'asset' | 'liability' | 'income'; description: string }
+  { label: string; shortLabel: string; group: 'asset' | 'liability'; description: string }
 > = {
-  current_asset: {
-    label: 'Current Assets',
-    shortLabel: 'Current Asset',
-    group: 'asset',
-    description: 'Cash in hand, bank checking, bKash/Nagad/Rocket wallets',
-  },
-  saving: {
-    label: 'Saving Accounts',
-    shortLabel: 'Saving',
-    group: 'asset',
-    description: 'DPS, FDR, emergency fund, high-yield savings',
-  },
   fixed_asset: {
     label: 'Fixed Assets',
     shortLabel: 'Fixed Asset',
     group: 'asset',
-    description: 'Land, apartment, vehicle, gold/valuables, equipment',
+    description: 'Land, jewelry, vehicles, equipment, and long-term property',
   },
-  loan_given: {
-    label: 'Loan Given to Others',
-    shortLabel: 'Loan Given',
+  current_asset: {
+    label: 'Current Assets',
+    shortLabel: 'Current Asset',
     group: 'asset',
-    description: 'Qard hasan or receivables owed to you',
+    description: 'Cash, bank accounts, mobile wallets, stocks, and insurance premiums',
   },
-  loan_from: {
-    label: 'Loan From Others',
-    shortLabel: 'Loan From Others',
+  liability: {
+    label: 'Liabilities',
+    shortLabel: 'Liability',
     group: 'liability',
-    description: 'Personal loans, credit dues, or payables you owe',
+    description: 'Short-term/long-term loans, support obligations, and payables',
   },
-  income: {
-    label: 'Income Accounts',
-    shortLabel: 'Income',
-    group: 'income',
-    description: 'Salary, freelance, business, rental, or dividend sources',
-  },
+};
+
+export const FIXED_ASSET_SUBTYPES: { value: FixedAssetSubType; label: string }[] = [
+  { value: 'land', label: 'Land' },
+  { value: 'jewelry', label: 'Jewelry' },
+  { value: 'vehicle', label: 'Vehicles' },
+  { value: 'equipment', label: 'Equipment' },
+  { value: 'other', label: 'Other Fixed Asset' },
+];
+
+export const CURRENT_ASSET_SUBTYPES: { value: CurrentAssetSubType; label: string }[] = [
+  { value: 'cash', label: 'Cash' },
+  { value: 'bank', label: 'Bank' },
+  { value: 'mobile_wallet', label: 'Mobile Wallet' },
+  { value: 'stock', label: 'Stock' },
+  { value: 'insurance_premium', label: 'Insurance Premium' },
+  { value: 'other', label: 'Other Current Asset' },
+];
+
+export const LIABILITY_SUBTYPES: { value: LiabilitySubType; label: string }[] = [
+  { value: 'loan', label: 'Loan' },
+  { value: 'support', label: 'Support' },
+  { value: 'other', label: 'Other Liability' },
+];
+
+export const ACCOUNT_SUBTYPE_LABEL: Record<AccountSubType, string> = {
+  land: 'Land',
+  jewelry: 'Jewelry',
+  vehicle: 'Vehicles',
+  equipment: 'Equipment',
+  cash: 'Cash',
+  bank: 'Bank',
+  mobile_wallet: 'Mobile Wallet',
+  stock: 'Stock',
+  insurance_premium: 'Insurance Premium',
+  loan: 'Loan',
+  support: 'Support',
+  other: 'Other',
+};
+
+export const CASH_TYPE_PRESETS = ['Personal', 'House Savings', 'Ready to collect'];
+export const BANK_NAME_PRESETS = ['Bank Asia', 'Dutch Bangla Bank', 'Sonali Bank'];
+export const MOBILE_WALLET_SUGGESTIONS = ['bKash', 'Nagad', 'Rocket', 'Upay'];
+export const LOAN_TERM_OPTIONS: { value: LoanTerm; label: string }[] = [
+  { value: 'short_term', label: 'Short term' },
+  { value: 'long_term', label: 'Long term' },
+];
+
+export const getSubtypesForClass = (
+  cls: AccountClass
+): { value: AccountSubType; label: string }[] => {
+  if (cls === 'fixed_asset') return FIXED_ASSET_SUBTYPES;
+  if (cls === 'current_asset') return CURRENT_ASSET_SUBTYPES;
+  return LIABILITY_SUBTYPES;
 };
 
 export const OUTFLOW_STYLE_META: Record<OutflowStyle, { label: string; color: string }> = {
@@ -241,6 +282,87 @@ export const calculateCityPrayerTimes = (
   };
 };
 
+export const calculateCitySunriseTime = (
+  city: BangladeshCity,
+  date: Date = new Date()
+): string => {
+  const coords = BANGLADESH_CITIES[city] || BANGLADESH_CITIES.Dhaka;
+  const tz = 6; // BST UTC+6
+  const start = new Date(date.getFullYear(), 0, 0);
+  const dayOfYear = Math.floor((date.getTime() - start.getTime()) / 86400000);
+
+  const b = (2 * Math.PI * (dayOfYear - 81)) / 365;
+  const eot = 9.87 * Math.sin(2 * b) - 7.53 * Math.cos(b) - 1.5 * Math.sin(b); // minutes
+  const decl = 23.45 * Math.sin(toRad((360 * (284 + dayOfYear)) / 365)); // degrees
+
+  const solarNoon = 12 + tz - coords.lng / 15 - eot / 60;
+  const cosH =
+    (Math.sin(toRad(-0.833)) - Math.sin(toRad(coords.lat)) * Math.sin(toRad(decl))) /
+    (Math.cos(toRad(coords.lat)) * Math.cos(toRad(decl)));
+  const ha = toDeg(Math.acos(clamp(cosH, -1, 1))) / 15;
+
+  return hoursToHHMM(solarNoon - ha);
+};
+
+export interface CityDaylightInfo {
+  city: BangladeshCity;
+  sunriseHHMM: string;
+  sunsetHHMM: string;
+  solarNoonHHMM: string;
+  moonriseHHMM: string;
+  sunrisePct: number;
+  sunsetPct: number;
+  moonrisePct: number;
+  moonriseIsNight: boolean;
+}
+
+export const calculateCityDaylightInfo = (
+  city: BangladeshCity,
+  date: Date = new Date()
+): CityDaylightInfo => {
+  const coords = BANGLADESH_CITIES[city] || BANGLADESH_CITIES.Dhaka;
+  const tz = 6; // BST UTC+6
+  const start = new Date(date.getFullYear(), 0, 0);
+  const dayOfYear = Math.floor((date.getTime() - start.getTime()) / 86400000);
+
+  const b = (2 * Math.PI * (dayOfYear - 81)) / 365;
+  const eot = 9.87 * Math.sin(2 * b) - 7.53 * Math.cos(b) - 1.5 * Math.sin(b);
+  const decl = 23.45 * Math.sin(toRad((360 * (284 + dayOfYear)) / 365));
+
+  const solarNoon = 12 + tz - coords.lng / 15 - eot / 60;
+  const cosH =
+    (Math.sin(toRad(-0.833)) - Math.sin(toRad(coords.lat)) * Math.sin(toRad(decl))) /
+    (Math.cos(toRad(coords.lat)) * Math.cos(toRad(decl)));
+  const ha = toDeg(Math.acos(clamp(cosH, -1, 1))) / 15;
+
+  const sunriseHours = ((solarNoon - ha) % 24 + 24) % 24;
+  const sunsetHours = ((solarNoon + ha) % 24 + 24) % 24;
+
+  // Synodic lunar phase approximation relative to known New Moon (2000-01-06 18:14 UTC)
+  const jd = date.getTime() / 86400000 + 2440587.5;
+  const synodic = 29.53058867;
+  const lunarAge = (((jd - 2451550.1) % synodic) + synodic) % synodic;
+  const phase = lunarAge / synodic; // 0 = New (rises ~sunrise), 0.5 = Full (rises ~sunset)
+  const moonriseHours = (sunriseHours + phase * 24) % 24;
+
+  const pct = (h: number) => clamp((h / 24) * 100, 0, 100);
+  const sunrisePct = pct(sunriseHours);
+  const sunsetPct = pct(sunsetHours);
+  const moonrisePct = pct(moonriseHours);
+
+  return {
+    city,
+    sunriseHHMM: hoursToHHMM(sunriseHours),
+    sunsetHHMM: hoursToHHMM(sunsetHours),
+    solarNoonHHMM: hoursToHHMM(solarNoon),
+    moonriseHHMM: hoursToHHMM(moonriseHours),
+    sunrisePct,
+    sunsetPct,
+    moonrisePct,
+    moonriseIsNight: moonrisePct < sunrisePct || moonrisePct > sunsetPct,
+  };
+};
+
 export const getEffectivePrayerTimes = (
   city: BangladeshCity,
   overrides: PrayerOverrides,
@@ -358,7 +480,8 @@ const formatFullCountdown = (totalSeconds: number): string => {
 
 export const getPrayerWindowsInfo = (
   times: Record<PrayerName, string>,
-  now: Date = new Date()
+  now: Date = new Date(),
+  sunriseHHMM?: string
 ): PrayerWindowInfo[] => {
   const nowSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
   const secs = PRAYER_LIST.map((p) => {
@@ -366,26 +489,47 @@ export const getPrayerWindowsInfo = (
     return (h || 0) * 3600 + (m || 0) * 60;
   });
 
-  // Determine currently running prayer index (before Fajr, yesterday's Isha is still running)
-  let activeIdx = PRAYER_LIST.length - 1;
-  for (let i = 0; i < PRAYER_LIST.length; i++) {
-    if (nowSec >= secs[i]) {
-      activeIdx = i;
+  // Fajr strictly ends at sunrise; time between sunrise and Dhuhr is out of prayer calculation
+  let fajrEndSec = secs[1];
+  if (sunriseHHMM && sunriseHHMM.includes(':')) {
+    const [sh, sm] = sunriseHHMM.split(':').map(Number);
+    const parsed = (sh || 0) * 3600 + (sm || 0) * 60;
+    if (parsed > secs[0] && parsed < secs[1]) {
+      fajrEndSec = parsed;
     }
   }
 
-  // Rotate starting at the running prayer followed by the next 4 prayers in serial
+  const isBetweenSunriseAndDhuhr = nowSec >= fajrEndSec && nowSec < secs[1];
+
+  // Determine currently running prayer index (null between sunrise and Dhuhr; Isha before Fajr)
+  let activeIdx: number | null = null;
+  if (!isBetweenSunriseAndDhuhr) {
+    if (nowSec < secs[0]) {
+      activeIdx = PRAYER_LIST.length - 1;
+    } else {
+      for (let i = 0; i < PRAYER_LIST.length; i++) {
+        if (nowSec >= secs[i]) {
+          activeIdx = i;
+        }
+      }
+    }
+  }
+
+  // Rotate starting at the running prayer (or Dhuhr when between sunrise and Dhuhr)
+  const startIdx = activeIdx !== null ? activeIdx : 1;
   const ordered: PrayerWindowInfo[] = [];
   for (let offset = 0; offset < PRAYER_LIST.length; offset++) {
-    const idx = (activeIdx + offset) % PRAYER_LIST.length;
+    const idx = (startIdx + offset) % PRAYER_LIST.length;
     const p = PRAYER_LIST[idx];
 
-    if (offset === 0) {
+    if (offset === 0 && activeIdx !== null) {
       // Currently running prayer window
       const beforeFajr = nowSec < secs[0];
       const startSec = beforeFajr ? secs[PRAYER_LIST.length - 1] - 86400 : secs[idx];
       const endSec = beforeFajr
         ? secs[0]
+        : idx === 0
+        ? fajrEndSec
         : idx < PRAYER_LIST.length - 1
         ? secs[idx + 1]
         : secs[0] + 86400;
@@ -405,7 +549,7 @@ export const getPrayerWindowsInfo = (
         isTomorrow: false,
       });
     } else {
-      // Next 4 upcoming prayers in serial (wrap into tomorrow when start <= nowSec)
+      // Upcoming prayers in serial (wrap into tomorrow when start <= nowSec)
       const isTomorrow = secs[idx] <= nowSec;
       const targetSec = isTomorrow ? secs[idx] + 86400 : secs[idx];
       const secondsLeft = Math.max(0, targetSec - nowSec);
@@ -536,71 +680,220 @@ export const getBudgetStatus = (
   };
 };
 
-// Net worth & 6-class balance sheet summary
+// Smooth Red (#B91C1C) -> Yellow (#EAB308) -> Lime (#65A30D) -> Ledger Green (#1F4E3D)
+export const getMinimumGoalColor = (
+  pct: number
+): { barColor: string; textColor: string; softBg: string; borderColor: string } => {
+  const t = clamp(pct / 100, 0, 1);
+
+  if (t >= 1) {
+    return {
+      barColor: '#1F4E3D',
+      textColor: '#1F4E3D',
+      softBg: '#EBF2EE',
+      borderColor: 'rgba(31, 78, 61, 0.35)',
+    };
+  }
+
+  const lerp = (a: number, b: number, u: number) => Math.round(a + (b - a) * u);
+  const sampleStops = (stops: [number, number, number, number][], val: number): [number, number, number] => {
+    for (let i = 0; i < stops.length - 1; i++) {
+      const [p0, r0, g0, b0] = stops[i];
+      const [p1, r1, g1, b1] = stops[i + 1];
+      if (val <= p1) {
+        const u = (val - p0) / Math.max(0.0001, p1 - p0);
+        return [lerp(r0, r1, u), lerp(g0, g1, u), lerp(b0, b1, u)];
+      }
+    }
+    const last = stops[stops.length - 1];
+    return [last[1], last[2], last[3]];
+  };
+
+  const [r, g, b] = sampleStops(
+    [
+      [0, 185, 28, 28],    // #B91C1C Crimson Red
+      [0.5, 234, 179, 8],  // #EAB308 Warm Yellow
+      [0.75, 101, 163, 13],// #65A30D Fresh Yellow-Green
+      [1, 31, 78, 61],     // #1F4E3D Deep Ledger Green
+    ],
+    t
+  );
+
+  // Higher-contrast text ramp on light paper backgrounds
+  const [tr, tg, tb] = sampleStops(
+    [
+      [0, 185, 28, 28],    // #B91C1C
+      [0.5, 161, 98, 7],   // #A16207
+      [0.75, 77, 124, 15], // #4D7C0F
+      [1, 31, 78, 61],     // #1F4E3D
+    ],
+    t
+  );
+
+  return {
+    barColor: `rgb(${r}, ${g}, ${b})`,
+    textColor: `rgb(${tr}, ${tg}, ${tb})`,
+    softBg: `rgba(${r}, ${g}, ${b}, 0.10)`,
+    borderColor: `rgba(${r}, ${g}, ${b}, 0.35)`,
+  };
+};
+
+// Account opening/activity/closing derivation & 3-pillar Balance Sheet (+ auto-calculated Equity)
+export interface AccountBalanceBreakdown {
+  opening: number;
+  inflow: number; // Income or Transfers In (for Assets); New Borrowing (for Liabilities)
+  outflow: number; // Expense or Transfers Out (for Assets); Repayments / Transfers In (for Liabilities)
+  netActivity: number; // Closing - Opening
+  closing: number;
+}
+
 export interface BalanceSheetSummary {
+  byAccountId: Record<string, AccountBalanceBreakdown>;
   byClass: Record<AccountClass, number>;
-  currentAssets: number;
-  savings: number;
   fixedAssets: number;
+  currentAssets: number;
   taggedGoldAssets: number;
-  loansGiven: number;
-  loansFromOthers: number;
-  incomeAccountsTotal: number;
   totalAssets: number;
+  totalLiabilities: number;
+  equity: number; // Total Assets - Total Liabilities
+  // Aliases kept clear for connected widgets
   totalDebt: number;
   netWorth: number;
+  loansFromOthers: number;
   zakatEligibleBase: number;
   zakatEstimate: number;
 }
 
-export const computeBalanceSheet = (accounts: Account[]): BalanceSheetSummary => {
-  const byClass: Record<AccountClass, number> = {
-    income: 0,
-    saving: 0,
-    current_asset: 0,
-    fixed_asset: 0,
-    loan_given: 0,
-    loan_from: 0,
-  };
-
-  let taggedGoldAssets = 0;
+export const computeAccountBalanceMap = (
+  accounts: Account[],
+  transactions: Transaction[]
+): Record<string, AccountBalanceBreakdown> => {
+  const map: Record<string, AccountBalanceBreakdown> = {};
+  const accById: Record<string, Account> = {};
 
   for (const acc of accounts) {
-    byClass[acc.accountClass] = (byClass[acc.accountClass] || 0) + (acc.balance || 0);
-    if (acc.accountClass === 'fixed_asset' && acc.isZakatGold) {
-      taggedGoldAssets += acc.balance || 0;
+    const opening = Number(acc.openingBalance ?? acc.balance) || 0;
+    accById[acc.id] = acc;
+    map[acc.id] = { opening, inflow: 0, outflow: 0, netActivity: 0, closing: opening };
+  }
+
+  for (const tx of transactions) {
+    const amt = Math.max(0, Number(tx.amount) || 0);
+    if (amt === 0) continue;
+
+    const src = accById[tx.accountId];
+    if (src) {
+      const entry = map[src.id];
+      if (src.accountClass === 'liability') {
+        if (tx.type === 'transfer' || tx.type === 'income') {
+          // Drawing out of a liability increases debt owed
+          entry.inflow += amt;
+        } else if (tx.type === 'expense') {
+          // Direct payment reduces debt owed
+          entry.outflow += amt;
+        }
+      } else {
+        if (tx.type === 'income') {
+          entry.inflow += amt;
+        } else if (tx.type === 'expense' || tx.type === 'transfer') {
+          entry.outflow += amt;
+        }
+      }
+    }
+
+    if (tx.type === 'transfer' && tx.destinationAccountId && tx.destinationAccountId !== tx.accountId) {
+      const dest = accById[tx.destinationAccountId];
+      if (dest) {
+        const entry = map[dest.id];
+        if (dest.accountClass === 'liability') {
+          // Transferring money into a Loan/Support account pays it down
+          entry.outflow += amt;
+        } else {
+          // Transferring into a Fixed/Current Asset increases it
+          entry.inflow += amt;
+        }
+      }
     }
   }
 
-  const currentAssets = byClass.current_asset;
-  const savings = byClass.saving;
+  for (const acc of accounts) {
+    const entry = map[acc.id];
+    entry.netActivity = entry.inflow - entry.outflow;
+    entry.closing = entry.opening + entry.netActivity;
+  }
+
+  return map;
+};
+
+export const isAccountZakatChecked = (acc: Pick<Account, 'isZakatEligible' | 'isZakatGold'>): boolean => {
+  if (typeof acc.isZakatEligible === 'boolean') return acc.isZakatEligible;
+  return Boolean(acc.isZakatGold);
+};
+
+export const computeBalanceSheet = (
+  accounts: Account[],
+  transactions: Transaction[] = []
+): BalanceSheetSummary => {
+  const byAccountId = computeAccountBalanceMap(accounts, transactions);
+  const byClass: Record<AccountClass, number> = {
+    fixed_asset: 0,
+    current_asset: 0,
+    liability: 0,
+  };
+
+  let taggedGoldAssets = 0;
+  let checkedCurrentAssets = 0;
+  let checkedLiabilities = 0;
+
+  for (const acc of accounts) {
+    const closing = byAccountId[acc.id]?.closing ?? (Number(acc.openingBalance ?? acc.balance) || 0);
+    if (acc.accountClass === 'fixed_asset' || acc.accountClass === 'current_asset' || acc.accountClass === 'liability') {
+      byClass[acc.accountClass] += closing;
+    }
+    if (isAccountZakatChecked(acc)) {
+      if (acc.accountClass === 'fixed_asset') {
+        taggedGoldAssets += Math.max(0, closing);
+      } else if (acc.accountClass === 'current_asset') {
+        checkedCurrentAssets += Math.max(0, closing);
+      } else if (acc.accountClass === 'liability') {
+        checkedLiabilities += Math.max(0, closing);
+      }
+    }
+  }
+
   const fixedAssets = byClass.fixed_asset;
-  const loansGiven = byClass.loan_given;
-  const loansFromOthers = byClass.loan_from;
-  const totalAssets = currentAssets + savings + fixedAssets + loansGiven;
-  const totalDebt = loansFromOthers;
-  const netWorth = totalAssets - totalDebt;
+  const currentAssets = byClass.current_asset;
+  const totalAssets = fixedAssets + currentAssets;
+  const totalLiabilities = byClass.liability;
+  const equity = totalAssets - totalLiabilities;
   const zakatEligibleBase = Math.max(
     0,
-    currentAssets + savings + taggedGoldAssets + loansGiven - loansFromOthers
+    taggedGoldAssets + checkedCurrentAssets - checkedLiabilities
   );
   const zakatEstimate = zakatEligibleBase * 0.025;
 
   return {
+    byAccountId,
     byClass,
-    currentAssets,
-    savings,
     fixedAssets,
+    currentAssets,
     taggedGoldAssets,
-    loansGiven,
-    loansFromOthers,
-    incomeAccountsTotal: byClass.income,
     totalAssets,
-    totalDebt,
-    netWorth,
+    totalLiabilities,
+    equity,
+    totalDebt: totalLiabilities,
+    netWorth: equity,
+    loansFromOthers: totalLiabilities,
     zakatEligibleBase,
     zakatEstimate,
   };
+};
+
+export const computeAccountClosingBalance = (
+  account: Account,
+  transactions: Transaction[]
+): number => {
+  return computeAccountBalanceMap([account], transactions)[account.id]?.closing ?? account.openingBalance;
 };
 
 export const getEmptyPrayerLog = (date: string): PrayerLog => ({
@@ -682,6 +975,17 @@ export const computeStreaks = (state: DuniaState) => {
 
   const noSpendStreak = calcConsecutive((d) => Boolean(state.noSpendLogs[d]?.isNoSpend));
 
+  const sadakaStreak = calcConsecutive((d) => {
+    if (state.muhasabahLogs[d]?.sadakaDone) return true;
+    return state.transactions.some(
+      (tx) =>
+        tx.type === 'expense' &&
+        tx.date === d &&
+        tx.outflowStyle === 'sadaka' &&
+        tx.category.trim().toLowerCase() !== 'zakat'
+    );
+  });
+
   return {
     taskStreak,
     prayerStreak,
@@ -689,6 +993,7 @@ export const computeStreaks = (state: DuniaState) => {
     zeroBadDeedStreak,
     quranStreak,
     noSpendStreak,
+    sadakaStreak,
   };
 };
 
@@ -971,34 +1276,42 @@ export const createDefaultZakatCycle = (
 
 export const computeZakatBreakdown = (
   accounts: Account[],
-  cycle: Pick<ZakatCycle, 'goldWeight' | 'goldUnit' | 'goldRatePerUnit' | 'extraLiabilities'>
+  _cycle?: Pick<ZakatCycle, 'goldWeight' | 'goldUnit' | 'goldRatePerUnit' | 'extraLiabilities'>,
+  transactions: Transaction[] = []
 ): ZakatBreakdownSnapshot => {
-  const bs = computeBalanceSheet(accounts);
-  const weight = Math.max(0, Number(cycle.goldWeight) || 0);
-  const rate = Math.max(0, Number(cycle.goldRatePerUnit) || 0);
-  const manualGoldValue = Math.round(weight * rate);
-  const grossAssets =
-    bs.currentAssets + bs.savings + bs.loansGiven + bs.taggedGoldAssets + manualGoldValue;
-  const extraLiabilitiesTotal = (cycle.extraLiabilities || []).reduce(
-    (sum, item) => sum + Math.max(0, Number(item.amount) || 0),
-    0
-  );
-  const totalDeductions = bs.loansFromOthers + extraLiabilitiesTotal;
+  const bs = computeBalanceSheet(accounts, transactions);
+  let checkedFixedAssets = 0;
+  let checkedCurrentAssets = 0;
+  let checkedLiabilities = 0;
+
+  for (const acc of accounts) {
+    if (!isAccountZakatChecked(acc)) continue;
+    const closing = Math.max(0, bs.byAccountId[acc.id]?.closing ?? (Number(acc.openingBalance ?? acc.balance) || 0));
+    if (acc.accountClass === 'fixed_asset') checkedFixedAssets += closing;
+    else if (acc.accountClass === 'current_asset') checkedCurrentAssets += closing;
+    else if (acc.accountClass === 'liability') checkedLiabilities += closing;
+  }
+
+  const grossAssets = checkedFixedAssets + checkedCurrentAssets;
+  const totalDeductions = checkedLiabilities;
   const zakatEligibleBase = Math.max(0, grossAssets - totalDeductions);
   const zakatDue = Math.round(zakatEligibleBase * 0.025);
 
   return {
-    currentAssets: bs.currentAssets,
-    savings: bs.savings,
-    loansGiven: bs.loansGiven,
-    taggedGoldAssets: bs.taggedGoldAssets,
-    manualGoldValue,
+    currentAssets: checkedCurrentAssets,
+    savings: 0,
+    loansGiven: 0,
+    taggedGoldAssets: checkedFixedAssets,
+    manualGoldValue: 0,
     grossAssets,
-    loansFromOthers: bs.loansFromOthers,
-    extraLiabilitiesTotal,
+    loansFromOthers: checkedLiabilities,
+    extraLiabilitiesTotal: 0,
     totalDeductions,
     zakatEligibleBase,
     zakatDue,
+    checkedFixedAssets,
+    checkedCurrentAssets,
+    checkedLiabilities,
   };
 };
 

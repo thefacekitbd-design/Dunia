@@ -9,7 +9,7 @@ import {
   YAxis,
 } from 'recharts';
 import { Check, Plus, Trash2 } from 'lucide-react';
-import type { DuniaState, RecurringBill, SavingsGoal } from '../types/dunia';
+import type { DuniaState, MuhasabahLog, RecurringBill, SavingsGoal } from '../types/dunia';
 import {
   computeStreaks,
   createId,
@@ -476,32 +476,72 @@ export const GoalsView: React.FC<GoalsViewProps> = ({
 interface ChallengesViewProps {
   state: DuniaState;
   onToggleNoSpend: (date: string) => void;
+  onUpdateMuhasabah: (date: string, patch: Partial<MuhasabahLog>) => void;
 }
 
-export const ChallengesView: React.FC<ChallengesViewProps> = ({ state, onToggleNoSpend }) => {
+export const ChallengesView: React.FC<ChallengesViewProps> = ({
+  state,
+  onToggleNoSpend,
+  onUpdateMuhasabah,
+}) => {
   const [selectedMonth, setSelectedMonth] = useState(monthStr());
   const streaks = useMemo(() => computeStreaks(state), [state]);
+
+  const sadakaByDate = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const tx of state.transactions) {
+      if (
+        tx.type === 'expense' &&
+        tx.date.startsWith(selectedMonth) &&
+        tx.outflowStyle === 'sadaka' &&
+        tx.category.trim().toLowerCase() !== 'zakat'
+      ) {
+        map[tx.date] = (map[tx.date] || 0) + tx.amount;
+      }
+    }
+    return map;
+  }, [state.transactions, selectedMonth]);
 
   const calendarDays = useMemo(() => {
     const [y, m] = selectedMonth.split('-').map(Number);
     const firstDay = new Date(y, m - 1, 1);
     const daysInMonth = new Date(y, m, 0).getDate();
     const startPad = firstDay.getDay();
-    const cells: { date: string | null; day: number | null; isNoSpend: boolean }[] = [];
-    for (let i = 0; i < startPad; i++) cells.push({ date: null, day: null, isNoSpend: false });
+    const cells: {
+      date: string | null;
+      day: number | null;
+      isNoSpend: boolean;
+      isSadakaDone: boolean;
+      sadakaAmount: number;
+    }[] = [];
+    for (let i = 0; i < startPad; i++) {
+      cells.push({ date: null, day: null, isNoSpend: false, isSadakaDone: false, sadakaAmount: 0 });
+    }
     for (let d = 1; d <= daysInMonth; d++) {
       const dateStr = `${selectedMonth}-${String(d).padStart(2, '0')}`;
+      const muh = state.muhasabahLogs[dateStr];
+      const txAmount = sadakaByDate[dateStr] || 0;
+      const muhAmount = muh?.sadakaAmount || 0;
+      const sadakaAmount = txAmount > 0 ? txAmount : muhAmount;
       cells.push({
         date: dateStr,
         day: d,
         isNoSpend: Boolean(state.noSpendLogs[dateStr]?.isNoSpend),
+        isSadakaDone: Boolean(muh?.sadakaDone) || txAmount > 0,
+        sadakaAmount,
       });
     }
     return cells;
-  }, [selectedMonth, state.noSpendLogs]);
+  }, [selectedMonth, state.noSpendLogs, state.muhasabahLogs, sadakaByDate]);
 
+  const monthDaysCount = calendarDays.filter((c) => c.date !== null).length;
   const monthCount = calendarDays.filter((c) => c.isNoSpend).length;
   const estSaved = monthCount * (state.profile.dailyDiscretionaryBaseline || 350);
+
+  const sadakaDaysCount = calendarDays.filter((c) => c.isSadakaDone).length;
+  const sadakaMonthTotal = calendarDays.reduce((sum, c) => sum + c.sadakaAmount, 0);
+
+  const today = todayStr();
 
   return (
     <div className="space-y-6">
@@ -563,13 +603,94 @@ export const ChallengesView: React.FC<ChallengesViewProps> = ({ state, onToggleN
                 className={`flex h-12 flex-col items-center justify-center rounded-md border text-xs font-mono ${
                   cell.isNoSpend
                     ? 'border-ledger-green bg-ledger-green text-white'
-                    : cell.date === todayStr()
+                    : cell.date === today
                     ? 'border-ink bg-paper text-ink font-semibold'
                     : 'border-ledger bg-paper/50 text-ink hover:border-ink-muted'
                 }`}
               >
                 <span>{cell.day}</span>
                 {cell.isNoSpend && <Check className="mt-0.5 h-3 w-3" />}
+              </button>
+            )
+          )}
+        </div>
+      </section>
+
+      {/* Sadaka KPI Strip + Sadaka Day Calendar */}
+      <section className="grid grid-cols-1 divide-y divide-ledger rounded-lg border border-ledger bg-sheet sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+        <div className="p-5">
+          <p className="text-xs text-ink-muted">Sadaka Days ({selectedMonth})</p>
+          <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-ink">
+            {sadakaDaysCount} / {monthDaysCount}
+          </p>
+        </div>
+        <div className="p-5">
+          <p className="text-xs text-ink-muted">Current Sadaka Streak</p>
+          <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-ledger-green">
+            {streaks.sadakaStreak} days
+          </p>
+        </div>
+        <div className="p-5">
+          <p className="text-xs text-ink-muted">Sadaka Given ({selectedMonth})</p>
+          <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-ledger-green">
+            {formatBDT(sadakaMonthTotal)}
+          </p>
+        </div>
+      </section>
+
+      <section className="rounded-lg border border-ledger bg-sheet p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-ledger pb-4">
+          <div>
+            <h2 className="font-serif text-xl font-semibold text-ink">Sadaka Day Calendar</h2>
+            <p className="text-xs text-ink-muted">
+              Click any day to mark Sadaka given · synced with Muhasabah and Sadaka transactions
+            </p>
+          </div>
+          <span className="font-mono text-xs tabular-nums text-ink-muted">{selectedMonth}</span>
+        </div>
+
+        <div className="mt-4 grid grid-cols-7 gap-2 text-center text-xs text-ink-muted">
+          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => (
+            <span key={`sad_${d}`} className="font-medium">
+              {d}
+            </span>
+          ))}
+        </div>
+
+        <div className="mt-2 grid grid-cols-7 gap-2">
+          {calendarDays.map((cell, idx) =>
+            !cell.date ? (
+              <div key={`sad_empty_${idx}`} />
+            ) : (
+              <button
+                key={`sad_${cell.date}`}
+                type="button"
+                onClick={() => {
+                  const curDone = Boolean(state.muhasabahLogs[cell.date!]?.sadakaDone);
+                  onUpdateMuhasabah(cell.date!, { sadakaDone: !curDone });
+                }}
+                title={
+                  cell.sadakaAmount > 0
+                    ? `${cell.date} · Sadaka ${formatBDT(cell.sadakaAmount)}`
+                    : `${cell.date} · Click to toggle Sadaka given`
+                }
+                className={`flex h-12 flex-col items-center justify-center rounded-md border text-xs font-mono ${
+                  cell.isSadakaDone
+                    ? 'border-ledger-green bg-ledger-green text-white'
+                    : cell.date === today
+                    ? 'border-ink bg-paper text-ink font-semibold'
+                    : 'border-ledger bg-paper/50 text-ink hover:border-ink-muted'
+                }`}
+              >
+                <span>{cell.day}</span>
+                {cell.isSadakaDone &&
+                  (cell.sadakaAmount > 0 ? (
+                    <span className="mt-0.5 text-[9px] leading-none opacity-90 tabular-nums">
+                      {formatBDTCompact(cell.sadakaAmount)}
+                    </span>
+                  ) : (
+                    <Check className="mt-0.5 h-3 w-3" />
+                  ))}
               </button>
             )
           )}

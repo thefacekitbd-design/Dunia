@@ -3,18 +3,19 @@ import { Download, Lock, Plus, Trash2, Unlock } from 'lucide-react';
 import type {
   DuniaState,
   ZakatCycle,
-  ZakatGoldUnit,
   ZakatPayment,
   ZakatPaymentCategory,
 } from '../types/dunia';
 import {
+  ACCOUNT_SUBTYPE_LABEL,
+  computeBalanceSheet,
   computeZakatBreakdown,
   createDefaultZakatCycle,
   createId,
   downloadCsv,
   formatBDT,
   formatShortDate,
-  GRAMS_PER_VORI,
+  isAccountZakatChecked,
   todayStr,
   ZAKAT_CATEGORY_LABEL,
 } from '../lib/calculations';
@@ -62,10 +63,6 @@ export const ZakatSection: React.FC<ZakatSectionProps> = ({
     onSaveCycle({ ...activeCycle, ...patch });
   };
 
-  // Extra liability input
-  const [liabLabel, setLiabLabel] = useState('');
-  const [liabAmount, setLiabAmount] = useState('');
-
   // Payment input
   const [showPaymentForm, setShowPaymentForm] = useState(false);
   const [recipient, setRecipient] = useState('');
@@ -77,13 +74,18 @@ export const ZakatSection: React.FC<ZakatSectionProps> = ({
     state.accounts.find((a) => a.accountClass === 'current_asset')?.id || ''
   );
 
-  // New cycle inline modal/form
+  // New cycle inline form
   const [showNewCycleForm, setShowNewCycleForm] = useState(false);
   const [newHijriYear, setNewHijriYear] = useState(String(activeCycle.hijriYear + 1));
 
+  const bs = useMemo(
+    () => computeBalanceSheet(state.accounts, state.transactions),
+    [state.accounts, state.transactions]
+  );
+
   const liveBreakdown = useMemo(
-    () => computeZakatBreakdown(state.accounts, activeCycle),
-    [state.accounts, activeCycle]
+    () => computeZakatBreakdown(state.accounts, activeCycle, state.transactions),
+    [state.accounts, activeCycle, state.transactions]
   );
 
   const displayedBreakdown =
@@ -91,10 +93,15 @@ export const ZakatSection: React.FC<ZakatSectionProps> = ({
       ? activeCycle.lockedBreakdown
       : liveBreakdown;
 
-  const taggedGoldAccounts = useMemo(
-    () => state.accounts.filter((a) => a.accountClass === 'fixed_asset' && a.isZakatGold),
-    [state.accounts]
-  );
+  const checkedAccounts = useMemo(() => {
+    const list = state.accounts.filter((a) => isAccountZakatChecked(a));
+    return {
+      fixed: list.filter((a) => a.accountClass === 'fixed_asset'),
+      current: list.filter((a) => a.accountClass === 'current_asset'),
+      liabilities: list.filter((a) => a.accountClass === 'liability'),
+      totalCount: list.length,
+    };
+  }, [state.accounts]);
 
   const totalPaid = useMemo(
     () => activeCycle.payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0),
@@ -108,35 +115,6 @@ export const ZakatSection: React.FC<ZakatSectionProps> = ({
       ? Math.min(100, Math.round((totalPaid / displayedBreakdown.zakatDue) * 100))
       : 0;
   const isFulfilled = displayedBreakdown.zakatDue > 0 && remainingDue === 0;
-
-  const equivalentGoldText = useMemo(() => {
-    const w = Number(activeCycle.goldWeight) || 0;
-    if (w <= 0) return '';
-    if (activeCycle.goldUnit === 'vori') {
-      return `≈ ${(w * GRAMS_PER_VORI).toFixed(2)} g`;
-    }
-    return `≈ ${(w / GRAMS_PER_VORI).toFixed(2)} vori`;
-  }, [activeCycle.goldWeight, activeCycle.goldUnit]);
-
-  const handleAddLiability = (e: React.FormEvent) => {
-    e.preventDefault();
-    const amt = Math.max(0, Number(liabAmount) || 0);
-    if (!liabLabel.trim() || amt <= 0) return;
-    commitCycle({
-      extraLiabilities: [
-        ...activeCycle.extraLiabilities,
-        { id: createId('zl'), label: liabLabel.trim(), amount: amt },
-      ],
-    });
-    setLiabLabel('');
-    setLiabAmount('');
-  };
-
-  const handleRemoveLiability = (id: string) => {
-    commitCycle({
-      extraLiabilities: activeCycle.extraLiabilities.filter((l) => l.id !== id),
-    });
-  };
 
   const handleToggleLock = () => {
     if (activeCycle.isLocked) {
@@ -158,11 +136,7 @@ export const ZakatSection: React.FC<ZakatSectionProps> = ({
     e.preventDefault();
     const yr = parseInt(newHijriYear, 10);
     if (!Number.isFinite(yr) || yr < 1400 || yr > 1600) return;
-    const created = createDefaultZakatCycle(
-      yr,
-      activeCycle.goldRatePerUnit,
-      activeCycle.goldUnit
-    );
+    const created = createDefaultZakatCycle(yr);
     onSaveCycle(created);
     setSelectedCycleId(created.id);
     setShowNewCycleForm(false);
@@ -196,16 +170,30 @@ export const ZakatSection: React.FC<ZakatSectionProps> = ({
   const handleExportCsv = () => {
     downloadCsv(
       `dunia-zakat-${activeCycle.hijriYear}-${activeCycle.hijriYear + 1}.csv`,
-      ['Type', 'Date / Label', 'Category / Detail', 'Recipient / Notes', 'Amount (BDT)'],
+      ['Type', 'Date / Account', 'Category / Detail', 'Notes / Recipient', 'Amount (BDT)'],
       [
-        ['Cycle', activeCycle.label, `${activeCycle.startDate} to ${activeCycle.endDate}`, activeCycle.isLocked ? 'Locked Snapshot' : 'Live Calculation', ''],
-        ['Asset', 'Current Assets (Cash & Wallets)', 'Auto-pulled', '', displayedBreakdown.currentAssets],
-        ['Asset', 'Savings Accounts', 'Auto-pulled', '', displayedBreakdown.savings],
-        ['Asset', 'Loans Given to Others', 'Auto-pulled', '', displayedBreakdown.loansGiven],
-        ['Asset', 'Tagged Gold Fixed Assets', `${taggedGoldAccounts.length} accounts`, '', displayedBreakdown.taggedGoldAssets],
-        ['Asset', 'Manual Gold Entry', `${activeCycle.goldWeight} ${activeCycle.goldUnit}`, `Rate ${formatBDT(activeCycle.goldRatePerUnit)}`, displayedBreakdown.manualGoldValue],
-        ['Deduction', 'Loans From Others', 'Auto-pulled', '', -displayedBreakdown.loansFromOthers],
-        ...activeCycle.extraLiabilities.map((l) => ['Deduction', l.label, 'Extra Liability', '', -l.amount]),
+        ['Cycle', activeCycle.label, `${activeCycle.startDate} to ${activeCycle.endDate}`, activeCycle.isLocked ? 'Locked Snapshot' : 'Live from Accounts', ''],
+        ...checkedAccounts.fixed.map((a) => [
+          'Fixed Asset',
+          a.name,
+          ACCOUNT_SUBTYPE_LABEL[a.subType],
+          a.detailName || '',
+          bs.byAccountId[a.id]?.closing ?? a.openingBalance,
+        ]),
+        ...checkedAccounts.current.map((a) => [
+          'Current Asset',
+          a.name,
+          ACCOUNT_SUBTYPE_LABEL[a.subType],
+          a.detailName || '',
+          bs.byAccountId[a.id]?.closing ?? a.openingBalance,
+        ]),
+        ...checkedAccounts.liabilities.map((a) => [
+          'Liability',
+          a.name,
+          ACCOUNT_SUBTYPE_LABEL[a.subType],
+          a.detailName || '',
+          -(bs.byAccountId[a.id]?.closing ?? a.openingBalance),
+        ]),
         ['Summary', 'Net Zakat-Eligible Wealth', '', '', displayedBreakdown.zakatEligibleBase],
         ['Summary', 'Zakat Due (2.5%)', '', '', displayedBreakdown.zakatDue],
         ['Summary', 'Total Paid This Cycle', '', '', totalPaid],
@@ -224,9 +212,14 @@ export const ZakatSection: React.FC<ZakatSectionProps> = ({
   const accountName = (id?: string) =>
     id ? state.accounts.find((a) => a.id === id)?.name || 'Deleted account' : '';
 
-  const fundingAccounts = state.accounts.filter(
-    (a) => a.accountClass === 'current_asset' || a.accountClass === 'saving'
-  );
+  const fundingAccounts = state.accounts.filter((a) => a.accountClass === 'current_asset');
+
+  const checkedFixedTotal =
+    displayedBreakdown.checkedFixedAssets ?? displayedBreakdown.taggedGoldAssets;
+  const checkedCurrentTotal =
+    displayedBreakdown.checkedCurrentAssets ?? displayedBreakdown.currentAssets;
+  const checkedLiabTotal =
+    displayedBreakdown.checkedLiabilities ?? displayedBreakdown.totalDeductions;
 
   return (
     <section id="zakat-ledger" className="rounded-lg border border-ledger bg-sheet p-5">
@@ -237,7 +230,7 @@ export const ZakatSection: React.FC<ZakatSectionProps> = ({
             Zakat Ledger · Ramadan to Ramadan
           </h2>
           <p className="mt-0.5 text-xs text-ink-muted">
-            Auto-calculated at 2.5% (no Nisab threshold) · Cash, savings, gold &amp; loans given minus debts &amp; liabilities
+            Calculated at 2.5% strictly from accounts checked in the Zakat column on the Accounts page
           </p>
         </div>
 
@@ -360,7 +353,7 @@ export const ZakatSection: React.FC<ZakatSectionProps> = ({
         <span className="text-[11px] text-ink-muted">
           {activeCycle.isLocked
             ? `Locked snapshot (${activeCycle.lockedAt || 'saved'}) · Payments won't shrink your target`
-            : 'Live calculation · Updates automatically with account balances'}
+            : 'Live from checked Accounts · Updates automatically'}
         </span>
       </div>
 
@@ -407,7 +400,7 @@ export const ZakatSection: React.FC<ZakatSectionProps> = ({
               ? `Surplus Sadaka: ${formatBDT(surplusSadaka)}`
               : displayedBreakdown.zakatDue > 0
               ? `${fulfilledPct}% completed`
-              : 'No Zakat due on current balance'}
+              : 'No Zakat due on checked accounts'}
           </p>
         </div>
       </div>
@@ -424,404 +417,226 @@ export const ZakatSection: React.FC<ZakatSectionProps> = ({
         </div>
       )}
 
-      {/* Main Split: Auto-Calculation Breakdown + Payments */}
-      <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left: Transparent Breakdown & Gold Entry */}
-        <div className="lg:col-span-6">
-          <h3 className="font-serif text-base font-semibold text-ink">
-            Calculation Breakdown
-          </h3>
-          <div className="mt-2 divide-y divide-ledger border-t border-ledger text-sm">
-            <div className="flex items-center justify-between py-2.5">
-              <span className="text-ink">
-                <span className="mr-2 font-mono text-ledger-green">+</span>
-                Cash, bank &amp; wallets (Current Assets)
-              </span>
-              <span className="font-mono tabular-nums text-ink">
-                {formatBDT(displayedBreakdown.currentAssets)}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between py-2.5">
-              <span className="text-ink">
-                <span className="mr-2 font-mono text-ledger-green">+</span>
-                Savings accounts (DPS, FDR, emergency)
-              </span>
-              <span className="font-mono tabular-nums text-ink">
-                {formatBDT(displayedBreakdown.savings)}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between py-2.5">
-              <span className="text-ink">
-                <span className="mr-2 font-mono text-ledger-green">+</span>
-                Loans given to others
-              </span>
-              <span className="font-mono tabular-nums text-ink">
-                {formatBDT(displayedBreakdown.loansGiven)}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between gap-2 py-2.5">
-              <div className="min-w-0">
-                <span className="text-ink">
-                  <span className="mr-2 font-mono text-ledger-green">+</span>
-                  Tagged Gold Fixed Assets
-                </span>
-                <p className="ml-5 text-[11px] text-ink-muted">
-                  {taggedGoldAccounts.length > 0 ? (
-                    taggedGoldAccounts.map((a) => a.name).join(', ')
-                  ) : (
-                    <>
-                      Tag any Fixed Asset as Zakat gold in{' '}
-                      {onNavigateAccounts ? (
-                        <button
-                          type="button"
-                          onClick={onNavigateAccounts}
-                          className="text-ledger-green underline"
-                        >
-                          Accounts &amp; Assets
-                        </button>
-                      ) : (
-                        'Accounts & Assets'
-                      )}
-                    </>
-                  )}
-                </p>
-              </div>
-              <span className="shrink-0 font-mono tabular-nums text-ink">
-                {formatBDT(displayedBreakdown.taggedGoldAssets)}
-              </span>
-            </div>
-
-            {/* Manual Gold Entry (vori / grams) */}
-            <div className="py-3">
-              <div className="flex items-center justify-between">
-                <span className="text-ink">
-                  <span className="mr-2 font-mono text-ledger-green">+</span>
-                  Manual gold weight entry
-                </span>
-                <span className="font-mono tabular-nums text-ink">
-                  {formatBDT(displayedBreakdown.manualGoldValue)}
-                </span>
-              </div>
-              <div className="ml-5 mt-2 flex flex-wrap items-center gap-2">
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  disabled={activeCycle.isLocked}
-                  value={activeCycle.goldWeight || ''}
-                  onChange={(e) =>
-                    commitCycle({ goldWeight: Math.max(0, Number(e.target.value) || 0) })
-                  }
-                  placeholder="Weight"
-                  className="w-24 rounded border border-ledger bg-paper px-2 py-1 font-mono text-xs text-ink disabled:opacity-60"
-                />
-                <select
-                  disabled={activeCycle.isLocked}
-                  value={activeCycle.goldUnit}
-                  onChange={(e) =>
-                    commitCycle({ goldUnit: e.target.value as ZakatGoldUnit })
-                  }
-                  className="rounded border border-ledger bg-paper px-2 py-1 text-xs text-ink disabled:opacity-60"
-                >
-                  <option value="vori">Vori</option>
-                  <option value="gram">Grams</option>
-                </select>
-                <span className="text-xs text-ink-muted">×</span>
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
-                  disabled={activeCycle.isLocked}
-                  value={activeCycle.goldRatePerUnit || ''}
-                  onChange={(e) =>
-                    commitCycle({
-                      goldRatePerUnit: Math.max(0, Number(e.target.value) || 0),
-                    })
-                  }
-                  placeholder={`Rate / ${activeCycle.goldUnit} (৳)`}
-                  className="w-36 rounded border border-ledger bg-paper px-2 py-1 font-mono text-xs text-ink disabled:opacity-60"
-                />
-              </div>
-              <p className="ml-5 mt-1 text-[11px] text-ink-muted">
-                1 vori = {GRAMS_PER_VORI} g
-                {equivalentGoldText ? ` · ${equivalentGoldText}` : ''}
-              </p>
-            </div>
-
-            <div className="flex items-center justify-between py-2.5">
-              <span className="text-ink">
-                <span className="mr-2 font-mono text-ledger-crimson">−</span>
-                Loans from others (auto-pulled)
-              </span>
-              <span className="font-mono tabular-nums text-ledger-crimson">
-                −{formatBDT(displayedBreakdown.loansFromOthers)}
-              </span>
-            </div>
-
-            {/* Extra Immediate Liabilities */}
-            <div className="py-3">
-              <div className="flex items-center justify-between">
-                <span className="text-ink">
-                  <span className="mr-2 font-mono text-ledger-crimson">−</span>
-                  Additional liabilities
-                </span>
-                <span className="font-mono tabular-nums text-ledger-crimson">
-                  −{formatBDT(displayedBreakdown.extraLiabilitiesTotal)}
-                </span>
-              </div>
-
-              {activeCycle.extraLiabilities.length > 0 && (
-                <div className="ml-5 mt-2 space-y-1.5">
-                  {activeCycle.extraLiabilities.map((l) => (
-                    <div
-                      key={l.id}
-                      className="flex items-center justify-between gap-2 text-xs text-ink-muted"
-                    >
-                      <span className="truncate">{l.label}</span>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="font-mono tabular-nums text-ink">
-                          −{formatBDT(l.amount)}
-                        </span>
-                        {!activeCycle.isLocked && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveLiability(l.id)}
-                            className="rounded p-0.5 text-ink-muted hover:text-ledger-crimson"
-                            aria-label={`Remove ${l.label}`}
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {!activeCycle.isLocked && (
-                <form onSubmit={handleAddLiability} className="ml-5 mt-2 flex flex-wrap gap-2">
-                  <input
-                    type="text"
-                    value={liabLabel}
-                    onChange={(e) => setLiabLabel(e.target.value)}
-                    placeholder="e.g., Unpaid rent, utility bill, tax"
-                    className="min-w-[160px] flex-1 rounded border border-ledger bg-paper px-2 py-1 text-xs text-ink"
-                  />
-                  <input
-                    type="number"
-                    min="1"
-                    value={liabAmount}
-                    onChange={(e) => setLiabAmount(e.target.value)}
-                    placeholder="Amount (৳)"
-                    className="w-24 rounded border border-ledger bg-paper px-2 py-1 font-mono text-xs text-ink"
-                  />
-                  <button
-                    type="submit"
-                    className="rounded border border-ledger bg-paper px-2.5 py-1 text-xs font-medium text-ink hover:bg-ledger/40"
-                  >
-                    + Add
-                  </button>
-                </form>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between py-3 font-medium">
-              <span className="text-ink">Net Zakat-Eligible Wealth</span>
-              <span className="font-mono tabular-nums text-ink">
-                {formatBDT(displayedBreakdown.zakatEligibleBase)}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between py-3">
-              <span className="font-semibold text-ledger-green">Zakat Due (2.5%)</span>
-              <span className="font-mono text-base font-semibold tabular-nums text-ledger-green">
-                {formatBDT(displayedBreakdown.zakatDue)}
-              </span>
-            </div>
-          </div>
-
-          {displayedBreakdown.grossAssets < displayedBreakdown.totalDeductions && (
-            <p className="mt-2 text-xs text-ink-muted">
-              Debts and liabilities exceed Zakat-eligible assets — ৳0 due for this cycle.
-            </p>
+      {/* Checked Accounts Strip (Strictly from Accounts — No Breakdown Table) */}
+      <div className="mt-5 rounded-md border border-ledger bg-paper/45 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-medium text-ink">
+            Values from checked Accounts ({checkedAccounts.totalCount} selected)
+          </p>
+          {onNavigateAccounts && (
+            <button
+              type="button"
+              onClick={onNavigateAccounts}
+              className="text-xs font-medium text-ledger-green hover:underline"
+            >
+              Edit Zakat checkboxes in Accounts →
+            </button>
           )}
         </div>
 
-        {/* Right: Spend / Record Zakat Payments */}
-        <div className="lg:col-span-6">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="font-serif text-base font-semibold text-ink">
-              Zakat Payments &amp; Spending
-            </h3>
-            <button
-              type="button"
-              onClick={() => setShowPaymentForm((v) => !v)}
-              className="flex items-center gap-1 rounded-md bg-ledger-green px-3 py-1.5 text-xs font-medium text-white hover:opacity-90 whitespace-nowrap shrink-0"
-            >
-              <Plus className="h-3.5 w-3.5" /> Record Payment
-            </button>
+        <p className="mt-1.5 font-mono text-xs tabular-nums text-ink-muted">
+          Fixed Assets <span className="text-ink">+{formatBDT(checkedFixedTotal)}</span>
+          <span className="mx-2">·</span>
+          Current Assets <span className="text-ink">+{formatBDT(checkedCurrentTotal)}</span>
+          <span className="mx-2">·</span>
+          Liabilities <span className="text-ledger-crimson">−{formatBDT(checkedLiabTotal)}</span>
+        </p>
+
+        {!activeCycle.isLocked && checkedAccounts.totalCount > 0 && (
+          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 border-t border-ledger pt-2.5 text-xs">
+            {[...checkedAccounts.fixed, ...checkedAccounts.current].map((a) => (
+              <span key={a.id} className="font-mono tabular-nums text-ink">
+                <span className="font-sans text-ink-muted">{a.name}:</span>{' '}
+                +{formatBDT(Math.max(0, bs.byAccountId[a.id]?.closing ?? a.openingBalance))}
+              </span>
+            ))}
+            {checkedAccounts.liabilities.map((a) => (
+              <span key={a.id} className="font-mono tabular-nums text-ledger-crimson">
+                <span className="font-sans text-ink-muted">{a.name}:</span>{' '}
+                −{formatBDT(Math.max(0, bs.byAccountId[a.id]?.closing ?? a.openingBalance))}
+              </span>
+            ))}
           </div>
+        )}
 
-          {showPaymentForm && (
-            <form
-              onSubmit={handleRecordPayment}
-              className="mt-3 space-y-3 rounded-md border border-ledger-green/40 bg-paper/70 p-4"
-            >
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-medium text-ink-muted">Recipient</label>
-                  <input
-                    type="text"
-                    required
-                    value={recipient}
-                    onChange={(e) => setRecipient(e.target.value)}
-                    placeholder="Person, family, or organization"
-                    className="mt-1 w-full rounded border border-ledger bg-sheet px-2.5 py-1.5 text-xs text-ink"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-ink-muted">Category</label>
-                  <select
-                    value={payCategory}
-                    onChange={(e) => setPayCategory(e.target.value as ZakatPaymentCategory)}
-                    className="mt-1 w-full rounded border border-ledger bg-sheet px-2.5 py-1.5 text-xs text-ink"
-                  >
-                    {CATEGORIES.map((c) => (
-                      <option key={c} value={c}>
-                        {ZAKAT_CATEGORY_LABEL[c]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-ink-muted">Amount (৳)</label>
-                  <input
-                    type="number"
-                    required
-                    min="1"
-                    step="any"
-                    value={payAmount}
-                    onChange={(e) => setPayAmount(e.target.value)}
-                    placeholder={remainingDue > 0 ? String(remainingDue) : 'Amount'}
-                    className="mt-1 w-full rounded border border-ledger bg-sheet px-2.5 py-1.5 font-mono text-xs text-ink"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-ink-muted">Date</label>
-                  <input
-                    type="date"
-                    value={payDate}
-                    onChange={(e) => setPayDate(e.target.value)}
-                    className="mt-1 w-full rounded border border-ledger bg-sheet px-2.5 py-1.5 font-mono text-xs text-ink"
-                  />
-                </div>
+        {!activeCycle.isLocked && checkedAccounts.totalCount === 0 && (
+          <p className="mt-2 text-xs text-ink-muted">
+            No accounts are checked for Zakat yet. Check the Zakat column next to your Fixed Assets, Current Assets, or Liabilities in Accounts.
+          </p>
+        )}
+      </div>
+
+      {/* Zakat Payments & Spending (Full Width) */}
+      <div className="mt-6">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="font-serif text-base font-semibold text-ink">
+            Zakat Payments &amp; Spending
+          </h3>
+          <button
+            type="button"
+            onClick={() => setShowPaymentForm((v) => !v)}
+            className="flex items-center gap-1 rounded-md bg-ledger-green px-3 py-1.5 text-xs font-medium text-white hover:opacity-90 whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-3.5 w-3.5" /> Record Payment
+          </button>
+        </div>
+
+        {showPaymentForm && (
+          <form
+            onSubmit={handleRecordPayment}
+            className="mt-3 space-y-3 rounded-md border border-ledger-green/40 bg-paper/70 p-4"
+          >
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <label className="block text-xs font-medium text-ink-muted">Recipient</label>
+                <input
+                  type="text"
+                  required
+                  value={recipient}
+                  onChange={(e) => setRecipient(e.target.value)}
+                  placeholder="Person, family, or org"
+                  className="mt-1 w-full rounded border border-ledger bg-sheet px-2.5 py-1.5 text-xs text-ink"
+                />
               </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-medium text-ink-muted">
-                    Deduct From Account (optional)
-                  </label>
-                  <select
-                    value={payAccountId}
-                    onChange={(e) => setPayAccountId(e.target.value)}
-                    className="mt-1 w-full rounded border border-ledger bg-sheet px-2.5 py-1.5 text-xs text-ink"
-                  >
-                    <option value="">Don&apos;t deduct from ledger</option>
-                    {fundingAccounts.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name} ({formatBDT(a.balance)})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-ink-muted">Note (optional)</label>
-                  <input
-                    type="text"
-                    value={payNote}
-                    onChange={(e) => setPayNote(e.target.value)}
-                    placeholder="Reference or transfer method"
-                    className="mt-1 w-full rounded border border-ledger bg-sheet px-2.5 py-1.5 text-xs text-ink"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowPaymentForm(false)}
-                  className="rounded border border-ledger px-3 py-1.5 text-xs text-ink hover:bg-sheet"
+              <div>
+                <label className="block text-xs font-medium text-ink-muted">Category</label>
+                <select
+                  value={payCategory}
+                  onChange={(e) => setPayCategory(e.target.value as ZakatPaymentCategory)}
+                  className="mt-1 w-full rounded border border-ledger bg-sheet px-2.5 py-1.5 text-xs text-ink"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="rounded bg-ledger-green px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90"
-                >
-                  Save Payment
-                </button>
+                  {CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {ZAKAT_CATEGORY_LABEL[c]}
+                    </option>
+                  ))}
+                </select>
               </div>
-            </form>
-          )}
+              <div>
+                <label className="block text-xs font-medium text-ink-muted">Amount (৳)</label>
+                <input
+                  type="number"
+                  required
+                  min="1"
+                  step="any"
+                  value={payAmount}
+                  onChange={(e) => setPayAmount(e.target.value)}
+                  placeholder={remainingDue > 0 ? String(remainingDue) : 'Amount'}
+                  className="mt-1 w-full rounded border border-ledger bg-sheet px-2.5 py-1.5 font-mono text-xs text-ink"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-ink-muted">Date</label>
+                <input
+                  type="date"
+                  value={payDate}
+                  onChange={(e) => setPayDate(e.target.value)}
+                  className="mt-1 w-full rounded border border-ledger bg-sheet px-2.5 py-1.5 font-mono text-xs text-ink"
+                />
+              </div>
+            </div>
 
-          <div className="mt-3 divide-y divide-ledger border-t border-ledger">
-            {activeCycle.payments.length === 0 ? (
-              <div className="py-10 text-center">
-                <p className="text-sm text-ink-muted">
-                  No Zakat payments recorded for {activeCycle.label} yet.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setShowPaymentForm(true)}
-                  className="mt-3 rounded-md border border-ledger bg-paper px-3.5 py-1.5 text-xs font-medium text-ink hover:bg-ledger/40"
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-medium text-ink-muted">
+                  Deduct From Account (optional)
+                </label>
+                <select
+                  value={payAccountId}
+                  onChange={(e) => setPayAccountId(e.target.value)}
+                  className="mt-1 w-full rounded border border-ledger bg-sheet px-2.5 py-1.5 text-xs text-ink"
                 >
-                  Record First Payment
-                </button>
+                  <option value="">Don&apos;t deduct from ledger</option>
+                  {fundingAccounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name} ({formatBDT(bs.byAccountId[a.id]?.closing ?? a.openingBalance)})
+                    </option>
+                  ))}
+                </select>
               </div>
-            ) : (
-              [...activeCycle.payments]
-                .sort((a, b) => (a.date < b.date ? 1 : -1))
-                .map((p) => (
-                  <div
-                    key={p.id}
-                    className="flex items-start justify-between gap-3 py-3 text-sm"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-medium text-ink">{p.recipient}</p>
-                      <p className="mt-0.5 text-xs text-ink-muted">
-                        {ZAKAT_CATEGORY_LABEL[p.category]}
-                        <span className="mx-1.5">·</span>
-                        <span className="font-mono">{formatShortDate(p.date)}</span>
-                        {p.linkedAccountId && (
-                          <>
-                            <span className="mx-1.5">·</span>
-                            <span>from {accountName(p.linkedAccountId)}</span>
-                          </>
-                        )}
-                      </p>
-                      {p.note && <p className="mt-0.5 text-xs text-ink-muted">{p.note}</p>}
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="font-mono text-sm font-semibold tabular-nums text-ledger-green">
-                        {formatBDT(p.amount)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onRequestDeletePayment(activeCycle.id, p)}
-                        className="rounded p-1 text-ink-muted hover:bg-ledger-crimson-soft hover:text-ledger-crimson"
-                        aria-label={`Delete payment to ${p.recipient}`}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+              <div>
+                <label className="block text-xs font-medium text-ink-muted">Note (optional)</label>
+                <input
+                  type="text"
+                  value={payNote}
+                  onChange={(e) => setPayNote(e.target.value)}
+                  placeholder="Reference or transfer method"
+                  className="mt-1 w-full rounded border border-ledger bg-sheet px-2.5 py-1.5 text-xs text-ink"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowPaymentForm(false)}
+                className="rounded border border-ledger px-3 py-1.5 text-xs text-ink hover:bg-sheet"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded bg-ledger-green px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90"
+              >
+                Save Payment
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="mt-3 divide-y divide-ledger border-t border-ledger">
+          {activeCycle.payments.length === 0 ? (
+            <div className="py-10 text-center">
+              <p className="text-sm text-ink-muted">
+                No Zakat payments recorded for {activeCycle.label} yet.
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowPaymentForm(true)}
+                className="mt-3 rounded-md border border-ledger bg-paper px-3.5 py-1.5 text-xs font-medium text-ink hover:bg-ledger/40"
+              >
+                Record First Payment
+              </button>
+            </div>
+          ) : (
+            [...activeCycle.payments]
+              .sort((a, b) => (a.date < b.date ? 1 : -1))
+              .map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-start justify-between gap-3 py-3 text-sm"
+                >
+                  <div className="min-w-0">
+                    <p className="font-medium text-ink">{p.recipient}</p>
+                    <p className="mt-0.5 text-xs text-ink-muted">
+                      {ZAKAT_CATEGORY_LABEL[p.category]}
+                      <span className="mx-1.5">·</span>
+                      <span className="font-mono">{formatShortDate(p.date)}</span>
+                      {p.linkedAccountId && (
+                        <>
+                          <span className="mx-1.5">·</span>
+                          <span>from {accountName(p.linkedAccountId)}</span>
+                        </>
+                      )}
+                    </p>
+                    {p.note && <p className="mt-0.5 text-xs text-ink-muted">{p.note}</p>}
                   </div>
-                ))
-            )}
-          </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono text-sm font-semibold tabular-nums text-ledger-green">
+                      {formatBDT(p.amount)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onRequestDeletePayment(activeCycle.id, p)}
+                      className="rounded p-1 text-ink-muted hover:bg-ledger-crimson-soft hover:text-ledger-crimson"
+                      aria-label={`Delete payment to ${p.recipient}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))
+          )}
         </div>
       </div>
     </section>

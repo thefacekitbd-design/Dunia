@@ -1,10 +1,27 @@
-export type AccountClass =
-  | 'income'
-  | 'saving'
-  | 'current_asset'
-  | 'fixed_asset'
-  | 'loan_given'
-  | 'loan_from';
+export type AccountClass = 'fixed_asset' | 'current_asset' | 'liability';
+
+export type FixedAssetSubType = 'land' | 'jewelry' | 'vehicle' | 'equipment' | 'other';
+
+export type CurrentAssetSubType =
+  | 'cash'
+  | 'bank'
+  | 'mobile_wallet'
+  | 'stock'
+  | 'insurance_premium'
+  | 'other';
+
+export type LiabilitySubType = 'loan' | 'support' | 'other';
+
+export type AccountSubType = FixedAssetSubType | CurrentAssetSubType | LiabilitySubType;
+
+export type LoanTerm = 'short_term' | 'long_term';
+
+export interface SourceOfFund {
+  id: string;
+  name: string; // e.g., Salary, Interest, Gift, Collection
+  monthlyTarget?: number; // Optional reusable monthly target (BDT)
+  note?: string;
+}
 
 export type OutflowStyle =
   | 'essential'
@@ -92,13 +109,13 @@ export interface Account {
   id: string;
   name: string;
   accountClass: AccountClass;
-  channel: string; // e.g., Bank, bKash, Nagad, Cash, Land, Person
-  balance: number; // Current balance / value / remaining loan amount
-  originalPrincipal?: number; // For loans
-  counterparty?: string; // For loans given/from
-  purchaseValue?: number; // For fixed assets
-  isZakatGold?: boolean; // Fixed assets included as Zakat-eligible gold
-  dueDate?: string; // YYYY-MM-DD (optional)
+  subType: AccountSubType;
+  detailName: string; // Cash type, Bank name, Mobile Wallet name, Stock house, Insurance house, Loan destination/lender
+  loanTerm?: LoanTerm; // short_term | long_term (only for Loan liabilities)
+  openingBalance: number;
+  balance: number; // Derived closing balance cache (never authoritative over openingBalance + transactions)
+  isZakatEligible?: boolean; // Checked in the Balance Sheet Zakat column (Fixed/Current +, Liability -)
+  isZakatGold?: boolean; // Legacy gold toggle kept for backward compatibility
   notes?: string;
   createdAt: string;
   updatedAt: string;
@@ -106,12 +123,14 @@ export interface Account {
 
 export interface Transaction {
   id: string;
-  type: 'expense' | 'income' | 'transfer' | 'loan_repayment';
+  type: 'expense' | 'income' | 'transfer';
   outflowStyle?: OutflowStyle;
   amount: number;
-  category: string;
-  accountId: string;
-  destinationAccountId?: string;
+  category: string; // Source of Fund label (income), Parent Budget Item category (expense), or 'Transfer'
+  subCategory?: string; // Optional Budget subcategory (expense)
+  sourceOfFundId?: string; // Linked SourceOfFund id for income entries
+  accountId: string; // Deposit account (income), Pay-from account (expense), Source account (transfer)
+  destinationAccountId?: string; // Destination account (transfer)
   note: string;
   date: string; // YYYY-MM-DD
   linkedBillId?: string;
@@ -125,6 +144,7 @@ export interface Budget {
   id: string;
   month: string; // YYYY-MM
   category: string;
+  subcategories?: string[]; // Optional subcategories under this parent budget (e.g. Local Transport under Transport)
   limit: number;
   cautionThreshold: number; // %
   isMinimumGoal?: boolean; // True for Sadaka & Charity — red & alerted until reached, green once met/exceeded
@@ -313,6 +333,9 @@ export interface ZakatBreakdownSnapshot {
   totalDeductions: number;
   zakatEligibleBase: number;
   zakatDue: number;
+  checkedFixedAssets?: number;
+  checkedCurrentAssets?: number;
+  checkedLiabilities?: number;
 }
 
 export interface ZakatPayment {
@@ -347,6 +370,7 @@ export interface DuniaState {
   updatedAt: string;
   profile: UserProfile;
   accounts: Account[];
+  sourcesOfFund?: SourceOfFund[];
   transactions: Transaction[];
   budgets: Budget[];
   tasks: TaskItem[];

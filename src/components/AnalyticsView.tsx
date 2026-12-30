@@ -34,15 +34,15 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ state }) => {
   const [range, setRange] = useState<7 | 30 | 90>(30);
   const today = todayStr();
 
-  const bs = useMemo(() => computeBalanceSheet(state.accounts), [state.accounts]);
+  const bs = useMemo(
+    () => computeBalanceSheet(state.accounts, state.transactions),
+    [state.accounts, state.transactions]
+  );
 
   const netWorthPie = useMemo(() => {
-    const palette = ['#1F4E3D', '#2F7A5E', '#7D6A4F', '#5A6772'];
     return [
-      { name: 'Current Assets', value: bs.currentAssets, color: palette[0] },
-      { name: 'Savings', value: bs.savings, color: palette[1] },
-      { name: 'Fixed Assets', value: bs.fixedAssets, color: palette[2] },
-      { name: 'Loans Given', value: bs.loansGiven, color: palette[3] },
+      { name: 'Current Assets', value: bs.currentAssets, color: '#1F4E3D' },
+      { name: 'Fixed Assets', value: bs.fixedAssets, color: '#7D6A4F' },
     ].filter((x) => x.value > 0);
   }, [bs]);
 
@@ -58,7 +58,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ state }) => {
       rows.push({
         label: d.slice(5),
         masjid: p.masjid,
-        homeOrLate: p.home + p.late,
+        home: p.home,
+        late: p.late,
+        qaza: p.qaza,
         quran,
         badDeeds: muh?.badDeedsCount || 0,
       });
@@ -132,18 +134,20 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ state }) => {
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="rounded-lg border border-ledger bg-sheet p-5 lg:col-span-7">
           <h2 className="font-serif text-lg font-semibold text-ink">
-            Salah Consistency (Masjid vs. Home/Late)
+            Salah Consistency (Masjid, Home, Late, Qaza)
           </h2>
           <div className="mt-4 h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={islamicTrend}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#E4DFD4" vertical={false} />
                 <XAxis dataKey="label" tick={{ fill: '#6B665D', fontSize: 10 }} axisLine={{ stroke: '#E4DFD4' }} tickLine={false} />
-                <YAxis domain={[0, 5]} tick={{ fill: '#6B665D', fontSize: 11 }} axisLine={false} tickLine={false} width={28} />
+                <YAxis domain={[0, 5]} ticks={[0, 1, 2, 3, 4, 5]} allowDecimals={false} tick={{ fill: '#6B665D', fontSize: 11 }} axisLine={false} tickLine={false} width={28} />
                 <Tooltip contentStyle={{ backgroundColor: '#FCFBF8', borderColor: '#E4DFD4', borderRadius: '6px', fontSize: '12px' }} />
                 <Legend wrapperStyle={{ fontSize: '12px' }} />
-                <Bar dataKey="masjid" stackId="a" name="Masjid" fill="#1F4E3D" />
-                <Bar dataKey="homeOrLate" stackId="a" name="Home / Late" fill="#7D6A4F" radius={[2, 2, 0, 0]} />
+                <Bar dataKey="masjid" stackId="salah" name="Masjid" fill="#1F4E3D" />
+                <Bar dataKey="home" stackId="salah" name="Home" fill="#CA8A04" />
+                <Bar dataKey="late" stackId="salah" name="Late" fill="#B91C1C" />
+                <Bar dataKey="qaza" stackId="salah" name="Qaza" fill="#7C3AED" radius={[2, 2, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -175,7 +179,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({ state }) => {
             Asset Composition ({formatBDT(bs.totalAssets)})
           </h2>
           <p className="text-xs text-ink-muted">
-            {ACCOUNT_CLASS_META.loan_from.label}: {formatBDT(bs.loansFromOthers)}
+            {ACCOUNT_CLASS_META.liability.label}: {formatBDT(bs.totalLiabilities)} · Equity: {formatBDT(bs.equity)}
           </p>
           {netWorthPie.length === 0 ? (
             <div className="flex h-60 items-center justify-center text-sm text-ink-muted">

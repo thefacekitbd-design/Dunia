@@ -1,16 +1,30 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRightLeft, Download, Edit2, Plus, Search, Trash2 } from 'lucide-react';
-import type { Account, AccountClass, DuniaState, OutflowStyle, Transaction } from '../types/dunia';
+import { ArrowRight, Download, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import type {
+  Account,
+  AccountClass,
+  AccountSubType,
+  DuniaState,
+  LoanTerm,
+  Transaction,
+} from '../types/dunia';
 import {
   ACCOUNT_CLASS_META,
+  ACCOUNT_SUBTYPE_LABEL,
+  BANK_NAME_PRESETS,
+  CASH_TYPE_PRESETS,
   computeBalanceSheet,
   createId,
   downloadCsv,
   formatBDT,
   formatShortDate,
-  OUTFLOW_STYLE_META,
+  getSubtypesForClass,
+  isAccountZakatChecked,
+  LOAN_TERM_OPTIONS,
+  MOBILE_WALLET_SUGGESTIONS,
   todayStr,
 } from '../lib/calculations';
+import { LedgerTransactionForm } from './LedgerTransactionForm';
 
 interface AccountsViewProps {
   state: DuniaState;
@@ -18,16 +32,10 @@ interface AccountsViewProps {
   onRequestDeleteAccount: (account: Account) => void;
   onAddTransaction: (tx: Transaction) => void;
   onRequestDeleteTransaction: (tx: Transaction) => void;
+  onNavigateBudgets?: () => void;
 }
 
-const ACCOUNT_CLASSES: AccountClass[] = [
-  'current_asset',
-  'saving',
-  'fixed_asset',
-  'loan_given',
-  'loan_from',
-  'income',
-];
+const PILLAR_ORDER: AccountClass[] = ['fixed_asset', 'current_asset', 'liability'];
 
 export const AccountsView: React.FC<AccountsViewProps> = ({
   state,
@@ -35,763 +43,917 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
   onRequestDeleteAccount,
   onAddTransaction,
   onRequestDeleteTransaction,
+  onNavigateBudgets,
 }) => {
-  const [classFilter, setClassFilter] = useState<'all' | AccountClass>('all');
-  const [search, setSearch] = useState('');
-  const [txFilterType, setTxFilterType] = useState<'all' | Transaction['type']>('all');
-  const [editingAccount, setEditingAccount] = useState<Account | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [txFilterType, setTxFilterType] = useState<'all' | 'income' | 'expense' | 'transfer'>('all');
+
+  // Account Add / Edit Form
   const [showAccountForm, setShowAccountForm] = useState(false);
-
-  // Account form state
-  const [name, setName] = useState('');
+  const [editingAccount, setEditingAccount] = useState<Account | null>(null);
   const [accountClass, setAccountClass] = useState<AccountClass>('current_asset');
-  const [channel, setChannel] = useState('Bank');
-  const [balance, setBalance] = useState('');
-  const [counterparty, setCounterparty] = useState('');
-  const [originalPrincipal, setOriginalPrincipal] = useState('');
-  const [purchaseValue, setPurchaseValue] = useState('');
+  const [subType, setSubType] = useState<AccountSubType>('cash');
+  const [accName, setAccName] = useState('');
+  const [detailChoice, setDetailChoice] = useState('');
+  const [customDetail, setCustomDetail] = useState('');
+  const [loanTerm, setLoanTerm] = useState<LoanTerm>('short_term');
+  const [openingBalance, setOpeningBalance] = useState('');
   const [isZakatGold, setIsZakatGold] = useState(false);
-  const [dueDate, setDueDate] = useState('');
-  const [notes, setNotes] = useState('');
+  const [accNotes, setAccNotes] = useState('');
 
-  // Quick Loan Repayment / Transaction form state
-  const [showTxForm, setShowTxForm] = useState(false);
-  const [txType, setTxType] = useState<Transaction['type']>('expense');
-  const [txAmount, setTxAmount] = useState('');
-  const [txCategory, setTxCategory] = useState('Groceries');
-  const [txOutflowStyle, setTxOutflowStyle] = useState<OutflowStyle>('essential');
-  const [txAccountId, setTxAccountId] = useState(state.accounts[0]?.id || '');
-  const [txDestId, setTxDestId] = useState('');
-  const [txNote, setTxNote] = useState('');
-  const [txDate, setTxDate] = useState(todayStr());
+  const bs = useMemo(
+    () => computeBalanceSheet(state.accounts, state.transactions),
+    [state.accounts, state.transactions]
+  );
 
-  const bs = useMemo(() => computeBalanceSheet(state.accounts), [state.accounts]);
-
-  const openNewAccount = (presetClass: AccountClass = 'current_asset') => {
+  const openCreateAccount = (presetClass: AccountClass, presetSubType?: AccountSubType) => {
     setEditingAccount(null);
-    setName('');
     setAccountClass(presetClass);
-    setChannel(
-      presetClass === 'income'
-        ? 'Salary'
-        : presetClass === 'saving'
-        ? 'DPS'
-        : presetClass === 'fixed_asset'
-        ? 'Property'
-        : presetClass === 'loan_given' || presetClass === 'loan_from'
-        ? 'Personal'
-        : 'Bank'
-    );
-    setBalance('');
-    setCounterparty('');
-    setOriginalPrincipal('');
-    setPurchaseValue('');
-    setIsZakatGold(false);
-    setDueDate('');
-    setNotes('');
+    const defaultSub =
+      presetSubType || getSubtypesForClass(presetClass)[0].value;
+    setSubType(defaultSub);
+    setAccName('');
+    if (defaultSub === 'cash') {
+      setDetailChoice(CASH_TYPE_PRESETS[0]);
+      setCustomDetail('');
+    } else if (defaultSub === 'bank') {
+      setDetailChoice(BANK_NAME_PRESETS[0]);
+      setCustomDetail('');
+    } else {
+      setDetailChoice('');
+      setCustomDetail('');
+    }
+    setLoanTerm('short_term');
+    setOpeningBalance('');
+    setIsZakatGold(defaultSub === 'jewelry');
+    setAccNotes('');
     setShowAccountForm(true);
   };
 
   const openEditAccount = (acc: Account) => {
     setEditingAccount(acc);
-    setName(acc.name);
     setAccountClass(acc.accountClass);
-    setChannel(acc.channel);
-    setBalance(String(acc.balance));
-    setCounterparty(acc.counterparty || '');
-    setOriginalPrincipal(acc.originalPrincipal ? String(acc.originalPrincipal) : '');
-    setPurchaseValue(acc.purchaseValue ? String(acc.purchaseValue) : '');
-    setIsZakatGold(Boolean(acc.isZakatGold));
-    setDueDate(acc.dueDate || '');
-    setNotes(acc.notes || '');
+    setSubType(acc.subType);
+    setAccName(acc.name);
+    if (acc.subType === 'cash') {
+      if (CASH_TYPE_PRESETS.includes(acc.detailName)) {
+        setDetailChoice(acc.detailName);
+        setCustomDetail('');
+      } else {
+        setDetailChoice('__custom__');
+        setCustomDetail(acc.detailName || '');
+      }
+    } else if (acc.subType === 'bank') {
+      if (BANK_NAME_PRESETS.includes(acc.detailName)) {
+        setDetailChoice(acc.detailName);
+        setCustomDetail('');
+      } else {
+        setDetailChoice('__custom__');
+        setCustomDetail(acc.detailName || '');
+      }
+    } else {
+      setDetailChoice('');
+      setCustomDetail(acc.detailName || '');
+    }
+    setLoanTerm(acc.loanTerm || 'short_term');
+    setOpeningBalance(String(acc.openingBalance ?? acc.balance ?? 0));
+    setIsZakatGold(isAccountZakatChecked(acc));
+    setAccNotes(acc.notes || '');
     setShowAccountForm(true);
   };
 
-  const handleSaveAccountSubmit = (e: React.FormEvent) => {
+  const handleClassChange = (nextClass: AccountClass) => {
+    setAccountClass(nextClass);
+    const nextSub = getSubtypesForClass(nextClass)[0].value;
+    handleSubTypeChange(nextSub);
+  };
+
+  const handleSubTypeChange = (nextSub: AccountSubType) => {
+    setSubType(nextSub);
+    if (nextSub === 'cash') {
+      setDetailChoice(CASH_TYPE_PRESETS[0]);
+      setCustomDetail('');
+    } else if (nextSub === 'bank') {
+      setDetailChoice(BANK_NAME_PRESETS[0]);
+      setCustomDetail('');
+    } else {
+      setDetailChoice('');
+      setCustomDetail('');
+    }
+    if (nextSub === 'jewelry') setIsZakatGold(true);
+    else if (accountClass !== 'fixed_asset') setIsZakatGold(false);
+  };
+
+  const resolveDetailName = (): string => {
+    if (subType === 'cash' || subType === 'bank') {
+      return detailChoice === '__custom__' ? customDetail.trim() : detailChoice;
+    }
+    return customDetail.trim();
+  };
+
+  const handleSubmitAccount = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    const cleanedName = accName.trim();
+    if (!cleanedName) return;
     const now = new Date().toISOString();
-    const numericBalance = Math.max(0, Number(balance) || 0);
+    const opening = Number(openingBalance) || 0;
+    const detailName = resolveDetailName();
+
     const saved: Account = {
       id: editingAccount?.id || createId('acc'),
-      name: name.trim(),
+      name: cleanedName,
       accountClass,
-      channel: channel.trim() || ACCOUNT_CLASS_META[accountClass].shortLabel,
-      balance: numericBalance,
-      counterparty: counterparty.trim() || undefined,
-      originalPrincipal: originalPrincipal ? Math.max(0, Number(originalPrincipal)) : undefined,
-      purchaseValue: purchaseValue ? Math.max(0, Number(purchaseValue)) : undefined,
+      subType,
+      detailName,
+      loanTerm: subType === 'loan' ? loanTerm : undefined,
+      openingBalance: opening,
+      balance: opening,
+      isZakatEligible: isZakatGold,
       isZakatGold: accountClass === 'fixed_asset' ? isZakatGold : undefined,
-      dueDate: dueDate || undefined,
-      notes: notes.trim() || undefined,
+      notes: accNotes.trim() || undefined,
       createdAt: editingAccount?.createdAt || now,
       updatedAt: now,
     };
+
     onSaveAccount(saved);
     setShowAccountForm(false);
     setEditingAccount(null);
   };
 
-  const handleAddTxSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const amt = Number(txAmount);
-    if (!amt || amt <= 0) return;
-    const sourceId = txAccountId || state.accounts[0]?.id || '';
-    if (!sourceId) return;
-
-    onAddTransaction({
-      id: createId('tx'),
-      type: txType,
-      outflowStyle: txType === 'expense' ? txOutflowStyle : undefined,
-      amount: amt,
-      category: txCategory.trim() || (txType === 'income' ? 'Income' : 'General'),
-      accountId: sourceId,
-      destinationAccountId: txType === 'transfer' && txDestId ? txDestId : undefined,
-      note: txNote.trim(),
-      date: txDate || todayStr(),
-      createdAt: new Date().toISOString(),
-    });
-    setTxAmount('');
-    setTxNote('');
-    setShowTxForm(false);
+  const getAccountName = (id?: string) => {
+    if (!id) return '—';
+    return state.accounts.find((a) => a.id === id)?.name || 'Legacy account';
   };
 
-  const visibleAccounts = useMemo(() => {
-    return state.accounts.filter((a) => {
-      if (classFilter !== 'all' && a.accountClass !== classFilter) return false;
-      if (search.trim()) {
-        const q = search.toLowerCase();
-        return (
-          a.name.toLowerCase().includes(q) ||
-          a.channel.toLowerCase().includes(q) ||
-          (a.counterparty || '').toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
-  }, [state.accounts, classFilter, search]);
-
-  const visibleTx = useMemo(() => {
+  const filteredTransactions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return [...state.transactions]
-      .sort((a, b) => (a.date < b.date ? 1 : -1))
+      .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.createdAt.localeCompare(a.createdAt)))
       .filter((tx) => {
         if (txFilterType !== 'all' && tx.type !== txFilterType) return false;
-        if (search.trim()) {
-          const q = search.toLowerCase();
-          return (
-            tx.note.toLowerCase().includes(q) ||
-            tx.category.toLowerCase().includes(q)
-          );
-        }
-        return true;
-      })
-      .slice(0, 60);
-  }, [state.transactions, txFilterType, search]);
+        if (!q) return true;
+        return (
+          tx.category.toLowerCase().includes(q) ||
+          tx.note.toLowerCase().includes(q) ||
+          getAccountName(tx.accountId).toLowerCase().includes(q) ||
+          (tx.destinationAccountId && getAccountName(tx.destinationAccountId).toLowerCase().includes(q))
+        );
+      });
+  }, [state.transactions, state.accounts, searchQuery, txFilterType]);
 
-  const accountName = (id: string) => state.accounts.find((a) => a.id === id)?.name || 'Deleted account';
-
-  const handleExportAccounts = () => {
+  const handleExportBalanceSheetCsv = () => {
     downloadCsv(
-      `dunia-accounts-${todayStr()}.csv`,
-      ['Name', 'Class', 'Channel', 'Balance (BDT)', 'Counterparty', 'Original Principal', 'Purchase Value', 'Due Date', 'Notes'],
-      state.accounts.map((a) => [
-        a.name,
-        ACCOUNT_CLASS_META[a.accountClass].label,
-        a.channel,
-        a.balance,
-        a.counterparty || '',
-        a.originalPrincipal ?? '',
-        a.purchaseValue ?? '',
-        a.dueDate || '',
-        a.notes || '',
-      ])
+      `dunia-balance-sheet-${todayStr()}.csv`,
+      ['Section', 'Type', 'Account Name', 'Detail / House / Lender', 'Loan Term', 'Opening Balance (BDT)', 'Net Activity (BDT)', 'Closing Balance (BDT)'],
+      [
+        ...state.accounts.map((a) => {
+          const b = bs.byAccountId[a.id];
+          return [
+            ACCOUNT_CLASS_META[a.accountClass].label,
+            ACCOUNT_SUBTYPE_LABEL[a.subType],
+            a.name,
+            a.detailName || '',
+            a.loanTerm === 'short_term' ? 'Short term' : a.loanTerm === 'long_term' ? 'Long term' : '',
+            b?.opening ?? a.openingBalance,
+            b?.netActivity ?? 0,
+            b?.closing ?? a.openingBalance,
+          ];
+        }),
+        ['Summary', 'Total', 'Total Fixed Assets', '', '', '', '', bs.fixedAssets],
+        ['Summary', 'Total', 'Total Current Assets', '', '', '', '', bs.currentAssets],
+        ['Summary', 'Total', 'Total Assets', '', '', '', '', bs.totalAssets],
+        ['Summary', 'Total', 'Total Liabilities', '', '', '', '', bs.totalLiabilities],
+        ['Summary', 'Calculated', 'Equity (Assets - Liabilities)', '', '', '', '', bs.equity],
+      ]
     );
   };
 
-  const handleExportTransactions = () => {
-    downloadCsv(
-      `dunia-transactions-${todayStr()}.csv`,
-      ['Date', 'Type', 'Outflow Style', 'Category', 'Account', 'Amount (BDT)', 'Note'],
-      state.transactions.map((tx) => [
-        tx.date,
-        tx.type,
-        tx.outflowStyle ? OUTFLOW_STYLE_META[tx.outflowStyle].label : '',
-        tx.category,
-        accountName(tx.accountId),
-        tx.amount,
-        tx.note,
-      ])
+  // Live preview of closing balance while editing an account
+  const previewNetActivity = editingAccount ? bs.byAccountId[editingAccount.id]?.netActivity ?? 0 : 0;
+  const previewClosing = (Number(openingBalance) || 0) + previewNetActivity;
+
+  const subtypeOptions = getSubtypesForClass(accountClass);
+
+  const detailFieldLabel =
+    subType === 'cash'
+      ? 'Cash Type'
+      : subType === 'bank'
+      ? 'Bank Name'
+      : subType === 'mobile_wallet'
+      ? 'Mobile Wallet Name'
+      : subType === 'stock'
+      ? 'Stock House / Brokerage Name'
+      : subType === 'insurance_premium'
+      ? 'Insurance House Name'
+      : subType === 'loan'
+      ? 'Destination / Lender Name'
+      : subType === 'support'
+      ? 'Support Recipient / Name'
+      : 'Details (optional)';
+
+  const renderPillarSection = (pillar: AccountClass) => {
+    const items = state.accounts.filter((a) => a.accountClass === pillar);
+    const total = bs.byClass[pillar];
+    const isLiability = pillar === 'liability';
+    const meta = ACCOUNT_CLASS_META[pillar];
+
+    return (
+      <div key={pillar} className="rounded-lg border border-ledger bg-sheet">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ledger px-5 py-3.5">
+          <div>
+            <h3 className="font-serif text-lg font-semibold text-ink">{meta.label}</h3>
+            <p className="text-xs text-ink-muted">{meta.description}</p>
+          </div>
+          <div className="flex items-center gap-3">
+            <span
+              className={`font-mono text-base font-semibold tabular-nums ${
+                isLiability && total > 0 ? 'text-ledger-crimson' : 'text-ink'
+              }`}
+            >
+              {formatBDT(total)}
+            </span>
+            <button
+              type="button"
+              onClick={() => openCreateAccount(pillar)}
+              className="flex items-center gap-1 rounded-md border border-ledger bg-paper px-3 py-1.5 text-xs font-medium text-ink hover:bg-ledger-green-soft hover:text-ledger-green"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add {meta.shortLabel}
+            </button>
+          </div>
+        </div>
+
+        {items.length === 0 ? (
+          <div className="px-5 py-7 text-center text-xs text-ink-muted">
+            No {meta.label.toLowerCase()} registered yet. Click &ldquo;Add {meta.shortLabel}&rdquo; to register one.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[700px] text-left text-sm">
+              <thead>
+                <tr className="border-b border-ledger bg-paper/45 text-[11px] font-medium uppercase tracking-wide text-ink-muted">
+                  <th className="px-5 py-2.5">Account / Item</th>
+                  <th className="px-4 py-2.5">Type &amp; Details</th>
+                  <th className="px-4 py-2.5 text-center">Zakat</th>
+                  <th className="px-4 py-2.5 text-right">Opening Balance</th>
+                  <th className="px-4 py-2.5 text-right">Net Activity</th>
+                  <th className="px-4 py-2.5 text-right">Closing Balance</th>
+                  <th className="px-5 py-2.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-ledger">
+                {items.map((acc) => {
+                  const bal = bs.byAccountId[acc.id] || {
+                    opening: acc.openingBalance,
+                    inflow: 0,
+                    outflow: 0,
+                    netActivity: 0,
+                    closing: acc.openingBalance,
+                  };
+                  const loanTermLabel =
+                    acc.subType === 'loan' && acc.loanTerm
+                      ? acc.loanTerm === 'short_term'
+                        ? 'Short term'
+                        : 'Long term'
+                      : null;
+                  const zakatChecked = isAccountZakatChecked(acc);
+
+                  return (
+                    <tr key={acc.id} className="hover:bg-paper/40">
+                      <td className="px-5 py-3">
+                        <p className="font-medium text-ink">{acc.name}</p>
+                        {acc.notes && (
+                          <p className="truncate text-[11px] text-ink-muted max-w-[240px]">
+                            {acc.notes}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-ink-muted">
+                        <span className="font-medium text-ink">
+                          {ACCOUNT_SUBTYPE_LABEL[acc.subType]}
+                        </span>
+                        {loanTermLabel && <span> · {loanTermLabel}</span>}
+                        {acc.detailName && <span> · {acc.detailName}</span>}
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={zakatChecked}
+                          onChange={(e) => {
+                            const next = e.target.checked;
+                            onSaveAccount({
+                              ...acc,
+                              isZakatEligible: next,
+                              isZakatGold: acc.accountClass === 'fixed_asset' ? next : undefined,
+                              updatedAt: new Date().toISOString(),
+                            });
+                          }}
+                          className="h-4 w-4 cursor-pointer rounded border-ledger accent-ledger-green"
+                          aria-label={`${isLiability ? 'Deduct' : 'Include'} ${acc.name} ${isLiability ? 'from' : 'in'} Zakat`}
+                          title={
+                            isLiability
+                              ? 'Check to deduct this liability from Zakat'
+                              : 'Check to include this asset in Zakat'
+                          }
+                        />
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums text-ink-muted">
+                        {formatBDT(bal.opening)}
+                      </td>
+                      <td
+                        className={`px-4 py-3 text-right font-mono text-xs tabular-nums ${
+                          bal.netActivity === 0
+                            ? 'text-ink-muted'
+                            : isLiability
+                            ? bal.netActivity > 0
+                              ? 'text-ledger-crimson'
+                              : 'text-ledger-green'
+                            : bal.netActivity > 0
+                            ? 'text-ledger-green'
+                            : 'text-ledger-crimson'
+                        }`}
+                      >
+                        {bal.netActivity > 0 ? '+' : ''}
+                        {formatBDT(bal.netActivity)}
+                      </td>
+                      <td
+                        className={`px-4 py-3 text-right font-mono font-semibold tabular-nums ${
+                          isLiability && bal.closing > 0 ? 'text-ledger-crimson' : 'text-ink'
+                        }`}
+                      >
+                        {formatBDT(bal.closing)}
+                      </td>
+                      <td className="px-5 py-3 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openEditAccount(acc)}
+                            className="rounded p-1.5 text-ink-muted hover:bg-ledger-green-soft hover:text-ledger-green"
+                            aria-label={`Edit ${acc.name}`}
+                            title="Edit account"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onRequestDeleteAccount(acc)}
+                            className="rounded p-1.5 text-ink-muted hover:bg-ledger-crimson-soft hover:text-ledger-crimson"
+                            aria-label={`Delete ${acc.name}`}
+                            title="Delete account"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     );
   };
 
   return (
     <div className="space-y-6">
-      {/* 6-Class Balance Sheet Summary Strip */}
+      {/* Section 1: Checkbox-First Transaction Entry */}
       <section className="rounded-lg border border-ledger bg-sheet p-5">
-        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-ledger pb-4">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-ledger pb-3">
           <div>
-            <p className="text-xs text-ink-muted">Net Worth (Current + Savings + Fixed + Loans Given − Loans From Others)</p>
-            <p className="mt-1 font-serif text-3xl font-semibold tabular-nums text-ink">
-              {formatBDT(bs.netWorth)}
+            <h2 className="font-serif text-lg font-semibold text-ink">
+              Record Transaction
+            </h2>
+            <p className="text-xs text-ink-muted">
+              Check Income, Expense, or Transfer first — account closing balances update automatically.
             </p>
           </div>
-          <div className="text-left sm:text-right">
-            <p className="text-xs text-ink-muted">Reference Zakat snapshot (2.5% incl. gold)</p>
-            <p className="mt-1 font-mono text-sm font-medium tabular-nums text-ledger-green">
-              {formatBDT(bs.zakatEstimate)}
-            </p>
-          </div>
-        </div>
-
-        <div className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-6">
-          {ACCOUNT_CLASSES.map((cls) => (
-            <button
-              key={cls}
-              type="button"
-              onClick={() => setClassFilter(classFilter === cls ? 'all' : cls)}
-              className={`rounded-md border p-3 text-left ${
-                classFilter === cls
-                  ? 'border-ledger-green bg-ledger-green-soft'
-                  : 'border-ledger bg-paper/60 hover:bg-paper'
-              }`}
-            >
-              <p className="text-xs text-ink-muted truncate">{ACCOUNT_CLASS_META[cls].shortLabel}</p>
-              <p
-                className={`mt-1 font-mono text-sm font-semibold tabular-nums ${
-                  cls === 'loan_from' && bs.byClass[cls] > 0 ? 'text-ledger-crimson' : 'text-ink'
-                }`}
-              >
-                {formatBDT(bs.byClass[cls])}
-              </p>
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {/* Toolbar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative flex-1 max-w-sm">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search accounts, people, or notes..."
-            className="w-full rounded-md border border-ledger bg-sheet py-2 pl-9 pr-3 text-sm text-ink placeholder:text-ink-muted/70 focus:border-ledger-green focus:outline-none"
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={handleExportAccounts}
-            className="flex items-center gap-1.5 rounded-md border border-ledger bg-sheet px-3 py-2 text-xs font-medium text-ink hover:bg-paper whitespace-nowrap"
-          >
-            <Download className="h-3.5 w-3.5" /> Export Accounts CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowTxForm((v) => !v)}
-            className="flex items-center gap-1.5 rounded-md border border-ledger bg-sheet px-3 py-2 text-xs font-medium text-ink hover:bg-paper whitespace-nowrap"
-          >
-            <ArrowRightLeft className="h-3.5 w-3.5" /> Record Transaction
-          </button>
-          <button
-            type="button"
-            onClick={() => openNewAccount(classFilter === 'all' ? 'current_asset' : classFilter)}
-            className="flex items-center gap-1.5 rounded-md bg-ledger-green px-3.5 py-2 text-xs font-medium text-white hover:opacity-90 whitespace-nowrap"
-          >
-            <Plus className="h-3.5 w-3.5" /> Add Account
-          </button>
-        </div>
-      </div>
-
-      {/* Add / Edit Account Inline Sheet */}
-      {showAccountForm && (
-        <form
-          onSubmit={handleSaveAccountSubmit}
-          className="rounded-lg border border-ledger-green/40 bg-sheet p-5"
-        >
-          <div className="flex items-center justify-between gap-4 border-b border-ledger pb-3">
-            <h3 className="font-serif text-lg font-semibold text-ink">
-              {editingAccount ? 'Edit Account' : 'Add Account'}
-            </h3>
+          {onNavigateBudgets && (
             <button
               type="button"
-              onClick={() => setShowAccountForm(false)}
-              className="text-xs text-ink-muted hover:text-ink"
+              onClick={onNavigateBudgets}
+              className="rounded-md border border-ledger bg-paper px-3 py-1.5 text-xs font-medium text-ink hover:bg-ledger-green-soft hover:text-ledger-green"
             >
-              Cancel
-            </button>
-          </div>
-          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <div>
-              <label className="block text-xs font-medium text-ink-muted">Account Class</label>
-              <select
-                value={accountClass}
-                onChange={(e) => setAccountClass(e.target.value as AccountClass)}
-                className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
-              >
-                {ACCOUNT_CLASSES.map((c) => (
-                  <option key={c} value={c}>
-                    {ACCOUNT_CLASS_META[c].label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-ink-muted">Account Name</label>
-              <input
-                type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g., bKash Personal, Gold, Loan to Karim"
-                className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-ink-muted">
-                {accountClass === 'income'
-                  ? 'Monthly Expected Amount (৳)'
-                  : accountClass === 'fixed_asset'
-                  ? 'Current Estimated Value (৳)'
-                  : accountClass === 'loan_given' || accountClass === 'loan_from'
-                  ? 'Remaining Loan Balance (৳)'
-                  : 'Current Balance (৳)'}
-              </label>
-              <input
-                type="number"
-                required
-                min="0"
-                step="any"
-                value={balance}
-                onChange={(e) => setBalance(e.target.value)}
-                className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 font-mono text-sm text-ink focus:border-ledger-green focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-ink-muted">Channel / Type</label>
-              <input
-                type="text"
-                value={channel}
-                onChange={(e) => setChannel(e.target.value)}
-                placeholder="Bank, Cash, DPS, Land, Gold..."
-                className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
-              />
-            </div>
-            {(accountClass === 'loan_given' || accountClass === 'loan_from') && (
-              <>
-                <div>
-                  <label className="block text-xs font-medium text-ink-muted">
-                    {accountClass === 'loan_given' ? 'Borrower Name' : 'Lender Name'}
-                  </label>
-                  <input
-                    type="text"
-                    value={counterparty}
-                    onChange={(e) => setCounterparty(e.target.value)}
-                    placeholder="Person or organization"
-                    className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-ink-muted">Original Principal (৳)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={originalPrincipal}
-                    onChange={(e) => setOriginalPrincipal(e.target.value)}
-                    className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 font-mono text-sm text-ink focus:border-ledger-green focus:outline-none"
-                  />
-                </div>
-              </>
-            )}
-            {accountClass === 'fixed_asset' && (
-              <>
-                <div>
-                  <label className="block text-xs font-medium text-ink-muted">Purchase Value (৳)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={purchaseValue}
-                    onChange={(e) => setPurchaseValue(e.target.value)}
-                    className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 font-mono text-sm text-ink focus:border-ledger-green focus:outline-none"
-                  />
-                </div>
-                <div className="flex items-end pb-1">
-                  <label className="flex cursor-pointer items-center gap-2 text-xs text-ink">
-                    <input
-                      type="checkbox"
-                      checked={isZakatGold}
-                      onChange={(e) => setIsZakatGold(e.target.checked)}
-                      className="h-4 w-4 rounded border-ledger accent-ledger-green"
-                    />
-                    <span>Include as Zakat-eligible gold</span>
-                  </label>
-                </div>
-              </>
-            )}
-            {(accountClass === 'loan_given' ||
-              accountClass === 'loan_from' ||
-              accountClass === 'saving') && (
-              <div>
-                <label className="block text-xs font-medium text-ink-muted">Due / Deposit Date</label>
-                <input
-                  type="date"
-                  value={dueDate}
-                  onChange={(e) => setDueDate(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 font-mono text-sm text-ink focus:border-ledger-green focus:outline-none"
-                />
-              </div>
-            )}
-            <div className="sm:col-span-2 lg:col-span-1">
-              <label className="block text-xs font-medium text-ink-muted">Notes (optional)</label>
-              <input
-                type="text"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Short detail"
-                className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
-              />
-            </div>
-          </div>
-          <div className="mt-4 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setShowAccountForm(false)}
-              className="rounded-md border border-ledger px-4 py-2 text-xs font-medium text-ink hover:bg-paper"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="rounded-md bg-ledger-green px-4 py-2 text-xs font-medium text-white hover:opacity-90"
-            >
-              {editingAccount ? 'Save Changes' : 'Create Account'}
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* Record Transaction Form */}
-      {showTxForm && (
-        <form
-          onSubmit={handleAddTxSubmit}
-          className="rounded-lg border border-ledger-green/40 bg-sheet p-5"
-        >
-          <div className="flex items-center justify-between gap-4 border-b border-ledger pb-3">
-            <h3 className="font-serif text-lg font-semibold text-ink">Record Transaction</h3>
-            <button
-              type="button"
-              onClick={() => setShowTxForm(false)}
-              className="text-xs text-ink-muted hover:text-ink"
-            >
-              Cancel
-            </button>
-          </div>
-          <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <div>
-              <label className="block text-xs font-medium text-ink-muted">Type</label>
-              <select
-                value={txType}
-                onChange={(e) => setTxType(e.target.value as Transaction['type'])}
-                className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
-              >
-                <option value="expense">Expense / Cash Outflow</option>
-                <option value="income">Income</option>
-                <option value="transfer">Transfer</option>
-                <option value="loan_repayment">Loan Repayment</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-ink-muted">Amount (৳)</label>
-              <input
-                type="number"
-                required
-                min="1"
-                step="any"
-                value={txAmount}
-                onChange={(e) => setTxAmount(e.target.value)}
-                className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 font-mono text-sm text-ink focus:border-ledger-green focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-ink-muted">Account</label>
-              <select
-                value={txAccountId || state.accounts[0]?.id || ''}
-                onChange={(e) => setTxAccountId(e.target.value)}
-                className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
-              >
-                {state.accounts.length === 0 ? (
-                  <option value="">Add an account first</option>
-                ) : (
-                  state.accounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name} ({ACCOUNT_CLASS_META[a.accountClass].shortLabel})
-                    </option>
-                  ))
-                )}
-              </select>
-            </div>
-            {txType === 'expense' && (
-              <div>
-                <label className="block text-xs font-medium text-ink-muted">Cash Outflow Style</label>
-                <select
-                  value={txOutflowStyle}
-                  onChange={(e) => setTxOutflowStyle(e.target.value as OutflowStyle)}
-                  className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
-                >
-                  {(Object.keys(OUTFLOW_STYLE_META) as OutflowStyle[]).map((st) => (
-                    <option key={st} value={st}>
-                      {OUTFLOW_STYLE_META[st].label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-            {txType === 'transfer' && (
-              <div>
-                <label className="block text-xs font-medium text-ink-muted">Destination Account</label>
-                <select
-                  value={txDestId}
-                  onChange={(e) => setTxDestId(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
-                >
-                  <option value="">Select destination</option>
-                  {state.accounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-            <div>
-              <label className="block text-xs font-medium text-ink-muted">Category</label>
-              <input
-                type="text"
-                value={txCategory}
-                onChange={(e) => setTxCategory(e.target.value)}
-                placeholder="Rent, Groceries, Salary, Sadaka..."
-                className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-ink-muted">Date</label>
-              <input
-                type="date"
-                value={txDate}
-                onChange={(e) => setTxDate(e.target.value)}
-                className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 font-mono text-sm text-ink focus:border-ledger-green focus:outline-none"
-              />
-            </div>
-            <div className="sm:col-span-2 lg:col-span-3">
-              <label className="block text-xs font-medium text-ink-muted">Note</label>
-              <input
-                type="text"
-                value={txNote}
-                onChange={(e) => setTxNote(e.target.value)}
-                placeholder="Optional description"
-                className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
-              />
-            </div>
-          </div>
-          <div className="mt-4 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setShowTxForm(false)}
-              className="rounded-md border border-ledger px-4 py-2 text-xs font-medium text-ink hover:bg-paper"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={state.accounts.length === 0}
-              className="rounded-md bg-ledger-green px-4 py-2 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
-            >
-              Save Transaction
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* Accounts Table */}
-      <section className="overflow-x-auto rounded-lg border border-ledger bg-sheet">
-        <div className="flex items-center justify-between border-b border-ledger px-5 py-3.5">
-          <h2 className="font-serif text-lg font-semibold text-ink">
-            {classFilter === 'all' ? 'All Accounts' : ACCOUNT_CLASS_META[classFilter].label}
-          </h2>
-          {classFilter !== 'all' && (
-            <button
-              type="button"
-              onClick={() => setClassFilter('all')}
-              className="text-xs text-ledger-green hover:underline"
-            >
-              Show all 6 classes
+              Manage Budgets &amp; Sources
             </button>
           )}
         </div>
-        {visibleAccounts.length === 0 ? (
-          <div className="p-8 text-center">
-            <p className="text-sm text-ink-muted">No accounts match this view yet.</p>
-            <button
-              type="button"
-              onClick={() => openNewAccount(classFilter === 'all' ? 'current_asset' : classFilter)}
-              className="mt-3 rounded-md bg-ledger-green px-4 py-2 text-xs font-medium text-white hover:opacity-90"
-            >
-              Add Account
-            </button>
-          </div>
-        ) : (
-          <table className="w-full min-w-[680px] text-left text-sm">
-            <thead className="border-b border-ledger bg-paper/50 text-xs text-ink-muted">
-              <tr>
-                <th className="px-5 py-2.5 font-medium">Account</th>
-                <th className="px-4 py-2.5 font-medium">Class</th>
-                <th className="px-4 py-2.5 font-medium">Details</th>
-                <th className="px-4 py-2.5 text-right font-medium">Balance / Value</th>
-                <th className="px-5 py-2.5 text-right font-medium">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-ledger">
-              {visibleAccounts.map((acc) => (
-                <tr key={acc.id} className="hover:bg-paper/40">
-                  <td className="px-5 py-3">
-                    <p className="font-medium text-ink">{acc.name}</p>
-                    {acc.notes && <p className="text-xs text-ink-muted">{acc.notes}</p>}
-                  </td>
-                  <td className="px-4 py-3 text-xs text-ink-muted">
-                    {ACCOUNT_CLASS_META[acc.accountClass].shortLabel} · {acc.channel}
-                  </td>
-                  <td className="px-4 py-3 text-xs text-ink-muted">
-                    {[
-                      acc.counterparty ? `With ${acc.counterparty}` : '',
-                      acc.dueDate ? `Due ${formatShortDate(acc.dueDate)}` : '',
-                      acc.purchaseValue ? `Bought ${formatBDT(acc.purchaseValue)}` : '',
-                      acc.accountClass === 'fixed_asset' && acc.isZakatGold ? 'Zakat gold' : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ') || '—'}
-                  </td>
-                  <td
-                    className={`px-4 py-3 text-right font-mono font-medium tabular-nums ${
-                      acc.accountClass === 'loan_from' ? 'text-ledger-crimson' : 'text-ink'
-                    }`}
-                  >
-                    {formatBDT(acc.balance)}
-                  </td>
-                  <td className="px-5 py-3 text-right">
-                    <div className="inline-flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openEditAccount(acc)}
-                        className="rounded p-1.5 text-ink-muted hover:bg-paper hover:text-ink"
-                        aria-label={`Edit ${acc.name}`}
-                      >
-                        <Edit2 className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onRequestDeleteAccount(acc)}
-                        className="rounded p-1.5 text-ink-muted hover:bg-ledger-crimson-soft hover:text-ledger-crimson"
-                        aria-label={`Remove ${acc.name}`}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
+
+        <LedgerTransactionForm
+          state={state}
+          onSubmitTransaction={onAddTransaction}
+          onNavigateBudgets={onNavigateBudgets}
+        />
       </section>
 
-      {/* Transactions Ledger */}
-      <section className="overflow-x-auto rounded-lg border border-ledger bg-sheet">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ledger px-5 py-3.5">
-          <div className="flex flex-wrap items-center gap-3">
-            <h2 className="font-serif text-lg font-semibold text-ink">Transaction Ledger</h2>
-            <div className="flex items-center gap-1 rounded-md bg-paper p-0.5">
-              {(['all', 'expense', 'income', 'transfer', 'loan_repayment'] as const).map((t) => (
+      {/* Section 2: Balance Sheet */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-serif text-xl font-semibold text-ink">Balance Sheet</h2>
+            <p className="text-xs text-ink-muted">
+              3 registered components + auto-calculated Equity (Assets − Liabilities) with Opening &amp; Closing Balances
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportBalanceSheetCsv}
+              className="flex items-center gap-1.5 rounded-md border border-ledger bg-sheet px-3 py-1.5 text-xs font-medium text-ink hover:bg-paper"
+            >
+              <Download className="h-3.5 w-3.5" /> Export CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => openCreateAccount('current_asset')}
+              className="flex items-center gap-1.5 rounded-md bg-ledger-green px-3.5 py-1.5 text-xs font-medium text-white hover:opacity-90"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add Account
+            </button>
+          </div>
+        </div>
+
+        {/* 4-Column Balance Sheet Summary Strip */}
+        <div className="grid grid-cols-2 divide-y divide-ledger rounded-lg border border-ledger bg-sheet sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+          <div className="p-4">
+            <p className="text-xs text-ink-muted">1. Fixed Assets</p>
+            <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-ink">
+              {formatBDT(bs.fixedAssets)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-ink-muted">Land, jewelry, vehicles</p>
+          </div>
+          <div className="p-4">
+            <p className="text-xs text-ink-muted">2. Current Assets</p>
+            <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-ink">
+              {formatBDT(bs.currentAssets)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-ink-muted">Cash, bank, wallet, stock</p>
+          </div>
+          <div className="p-4">
+            <p className="text-xs text-ink-muted">3. Liabilities</p>
+            <p
+              className={`mt-1 font-mono text-xl font-semibold tabular-nums ${
+                bs.totalLiabilities > 0 ? 'text-ledger-crimson' : 'text-ink'
+              }`}
+            >
+              {formatBDT(bs.totalLiabilities)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-ink-muted">Loans &amp; support</p>
+          </div>
+          <div className="bg-paper/45 p-4">
+            <p className="text-xs font-medium text-ink-muted">4. Equity (auto)</p>
+            <p
+              className={`mt-1 font-mono text-xl font-semibold tabular-nums ${
+                bs.equity >= 0 ? 'text-ledger-green' : 'text-ledger-crimson'
+              }`}
+            >
+              {formatBDT(bs.equity)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-ink-muted">Assets − Liabilities</p>
+          </div>
+        </div>
+
+        {/* Account Registration / Edit Form */}
+        {showAccountForm && (
+          <form
+            onSubmit={handleSubmitAccount}
+            className="rounded-lg border border-ledger-green/45 bg-sheet p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <p className="font-serif text-base font-semibold text-ink">
+                {editingAccount ? `Edit ${editingAccount.name}` : 'Register Balance Sheet Item'}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAccountForm(false);
+                  setEditingAccount(null);
+                }}
+                className="text-xs text-ink-muted hover:text-ink"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div>
+                <label className="block text-xs font-medium text-ink-muted">
+                  Balance Sheet Section
+                </label>
+                <select
+                  value={accountClass}
+                  onChange={(e) => handleClassChange(e.target.value as AccountClass)}
+                  className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
+                >
+                  {PILLAR_ORDER.map((c) => (
+                    <option key={c} value={c}>
+                      {ACCOUNT_CLASS_META[c].label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-ink-muted">
+                  Category / Type
+                </label>
+                <select
+                  value={subType}
+                  onChange={(e) => handleSubTypeChange(e.target.value as AccountSubType)}
+                  className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
+                >
+                  {subtypeOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-ink-muted">
+                  Account / Item Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={accName}
+                  onChange={(e) => setAccName(e.target.value)}
+                  placeholder={
+                    subType === 'cash'
+                      ? 'e.g. Pocket Cash'
+                      : subType === 'bank'
+                      ? 'e.g. Salary Account'
+                      : subType === 'mobile_wallet'
+                      ? 'e.g. bKash Personal'
+                      : subType === 'stock'
+                      ? 'e.g. Main BO Account'
+                      : subType === 'insurance_premium'
+                      ? 'e.g. Health Policy'
+                      : subType === 'loan'
+                      ? 'e.g. Home Loan'
+                      : subType === 'support'
+                      ? 'e.g. Family Support'
+                      : 'e.g. Plot in Gazipur'
+                  }
+                  className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              {/* Conditional Loan Term dropdown */}
+              {subType === 'loan' && (
+                <div>
+                  <label className="block text-xs font-medium text-ink-muted">Loan Term</label>
+                  <select
+                    value={loanTerm}
+                    onChange={(e) => setLoanTerm(e.target.value as LoanTerm)}
+                    className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
+                  >
+                    {LOAN_TERM_OPTIONS.map((t) => (
+                      <option key={t.value} value={t.value}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Cash Preset Dropdown or Bank Preset Dropdown or Custom Text */}
+              {subType === 'cash' ? (
+                <div>
+                  <label className="block text-xs font-medium text-ink-muted">
+                    {detailFieldLabel}
+                  </label>
+                  <select
+                    value={detailChoice}
+                    onChange={(e) => setDetailChoice(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
+                  >
+                    {CASH_TYPE_PRESETS.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                    <option value="__custom__">Other (add custom type)…</option>
+                  </select>
+                  {detailChoice === '__custom__' && (
+                    <input
+                      type="text"
+                      value={customDetail}
+                      onChange={(e) => setCustomDetail(e.target.value)}
+                      placeholder="Enter custom cash type"
+                      className="mt-2 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
+                    />
+                  )}
+                </div>
+              ) : subType === 'bank' ? (
+                <div>
+                  <label className="block text-xs font-medium text-ink-muted">
+                    {detailFieldLabel}
+                  </label>
+                  <select
+                    value={detailChoice}
+                    onChange={(e) => setDetailChoice(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
+                  >
+                    {BANK_NAME_PRESETS.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                    <option value="__custom__">Other bank (type name)…</option>
+                  </select>
+                  {detailChoice === '__custom__' && (
+                    <input
+                      type="text"
+                      value={customDetail}
+                      onChange={(e) => setCustomDetail(e.target.value)}
+                      placeholder="Enter bank name"
+                      className="mt-2 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
+                    />
+                  )}
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-medium text-ink-muted">
+                    {detailFieldLabel}
+                  </label>
+                  <input
+                    type="text"
+                    value={customDetail}
+                    onChange={(e) => setCustomDetail(e.target.value)}
+                    placeholder={
+                      subType === 'mobile_wallet'
+                        ? 'bKash, Nagad, Rocket...'
+                        : subType === 'stock'
+                        ? 'e.g. IDLC Securities, LankaBangla'
+                        : subType === 'insurance_premium'
+                        ? 'e.g. MetLife, Delta Life'
+                        : subType === 'loan'
+                        ? 'Lender / bank / person name'
+                        : subType === 'support'
+                        ? 'Who receives this support'
+                        : 'Optional details'
+                    }
+                    className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
+                  />
+                  {subType === 'mobile_wallet' && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {MOBILE_WALLET_SUGGESTIONS.map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => setCustomDetail(w)}
+                          className="rounded border border-ledger bg-paper px-2 py-0.5 text-[11px] text-ink-muted hover:border-ledger-green hover:text-ledger-green"
+                        >
+                          {w}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-ink-muted">
+                  Opening Balance (৳)
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  required
+                  value={openingBalance}
+                  onChange={(e) => setOpeningBalance(e.target.value)}
+                  placeholder="0"
+                  className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 font-mono text-sm text-ink focus:border-ledger-green focus:outline-none"
+                />
+                {editingAccount && (
+                  <p className="mt-1 font-mono text-[11px] tabular-nums text-ink-muted">
+                    Closing preview: {formatBDT(previewClosing)}
+                  </p>
+                )}
+              </div>
+
+              {subType !== 'loan' && (
+                <div>
+                  <label className="block text-xs font-medium text-ink-muted">
+                    Notes (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={accNotes}
+                    onChange={(e) => setAccNotes(e.target.value)}
+                    placeholder="Account number hint or note"
+                    className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
+                  />
+                </div>
+              )}
+            </div>
+
+            {subType === 'loan' && (
+              <div>
+                <label className="block text-xs font-medium text-ink-muted">
+                  Notes (optional)
+                </label>
+                <input
+                  type="text"
+                  value={accNotes}
+                  onChange={(e) => setAccNotes(e.target.value)}
+                  placeholder="Repayment schedule or reference"
+                  className="mt-1 w-full rounded-md border border-ledger bg-paper px-3 py-2 text-sm text-ink focus:border-ledger-green focus:outline-none"
+                />
+              </div>
+            )}
+
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-ink">
+              <input
+                type="checkbox"
+                checked={isZakatGold}
+                onChange={(e) => setIsZakatGold(e.target.checked)}
+                className="h-4 w-4 rounded border-ledger accent-ledger-green"
+              />
+              <span>
+                {accountClass === 'liability'
+                  ? 'Deduct from Zakat calculation (Zakat column)'
+                  : 'Include in Zakat calculation (Zakat column)'}
+              </span>
+            </label>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAccountForm(false);
+                  setEditingAccount(null);
+                }}
+                className="rounded-md border border-ledger px-4 py-2 text-xs text-ink hover:bg-paper"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded-md bg-ledger-green px-4 py-2 text-xs font-medium text-white hover:opacity-90"
+              >
+                {editingAccount ? 'Save Changes' : 'Register Account'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* The 3 Registered Balance Sheet Sections */}
+        {PILLAR_ORDER.map((pillar) => renderPillarSection(pillar))}
+
+        {/* 4th Component: Auto-Calculated Equity Reconciliation */}
+        <div className="rounded-lg border border-ledger bg-paper/65 px-5 py-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="font-serif text-base font-semibold text-ink">
+                Equity Reconciliation (Auto-Calculated)
+              </p>
+              <p className="mt-0.5 font-mono text-xs tabular-nums text-ink-muted">
+                Total Assets ({formatBDT(bs.fixedAssets)} fixed + {formatBDT(bs.currentAssets)} current ={' '}
+                {formatBDT(bs.totalAssets)}) − Liabilities ({formatBDT(bs.totalLiabilities)})
+              </p>
+            </div>
+            <p
+              className={`font-mono text-2xl font-semibold tabular-nums ${
+                bs.equity >= 0 ? 'text-ledger-green' : 'text-ledger-crimson'
+              }`}
+            >
+              = {formatBDT(bs.equity)}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Section 3: Transaction History */}
+      <section className="rounded-lg border border-ledger bg-sheet p-5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-serif text-lg font-semibold text-ink">Transaction History</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-muted" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search source, budget, account..."
+                className="w-52 rounded-md border border-ledger bg-paper py-1.5 pl-8 pr-3 text-xs text-ink focus:border-ledger-green focus:outline-none"
+              />
+            </div>
+            <div className="flex items-center rounded-md border border-ledger bg-paper p-0.5">
+              {(['all', 'income', 'expense', 'transfer'] as const).map((t) => (
                 <button
                   key={t}
                   type="button"
                   onClick={() => setTxFilterType(t)}
-                  className={`rounded px-2 py-1 text-xs font-medium capitalize whitespace-nowrap ${
-                    txFilterType === t ? 'bg-sheet text-ink' : 'text-ink-muted hover:text-ink'
+                  className={`rounded px-2.5 py-1 text-[11px] font-medium capitalize ${
+                    txFilterType === t
+                      ? 'bg-ledger-green text-white'
+                      : 'text-ink-muted hover:text-ink'
                   }`}
                 >
-                  {t === 'loan_repayment' ? 'Repayment' : t}
+                  {t}
                 </button>
               ))}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={handleExportTransactions}
-            className="flex items-center gap-1.5 text-xs font-medium text-ledger-green hover:underline whitespace-nowrap"
-          >
-            <Download className="h-3.5 w-3.5" /> Export Transactions CSV
-          </button>
         </div>
 
-        {visibleTx.length === 0 ? (
-          <div className="p-8 text-center text-sm text-ink-muted">
-            No transactions logged for this filter yet.
-          </div>
+        {filteredTransactions.length === 0 ? (
+          <p className="py-8 text-center text-sm text-ink-muted">
+            No transactions match your current filter.
+          </p>
         ) : (
-          <table className="w-full min-w-[680px] text-left text-sm">
-            <thead className="border-b border-ledger bg-paper/50 text-xs text-ink-muted">
-              <tr>
-                <th className="px-5 py-2.5 font-medium">Date</th>
-                <th className="px-4 py-2.5 font-medium">Category &amp; Note</th>
-                <th className="px-4 py-2.5 font-medium">Account / Outflow</th>
-                <th className="px-4 py-2.5 text-right font-medium">Amount</th>
-                <th className="px-5 py-2.5 text-right font-medium">Remove</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-ledger">
-              {visibleTx.map((tx) => (
-                <tr key={tx.id} className="hover:bg-paper/40">
-                  <td className="px-5 py-2.5 font-mono text-xs tabular-nums text-ink-muted">
-                    {formatShortDate(tx.date)}
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <p className="font-medium text-ink">{tx.category}</p>
-                    {tx.note && <p className="text-xs text-ink-muted">{tx.note}</p>}
-                  </td>
-                  <td className="px-4 py-2.5 text-xs text-ink-muted">
-                    {accountName(tx.accountId)}
-                    {tx.outflowStyle ? ` · ${OUTFLOW_STYLE_META[tx.outflowStyle].label}` : ''}
-                  </td>
-                  <td
-                    className={`px-4 py-2.5 text-right font-mono font-medium tabular-nums ${
-                      tx.type === 'income'
-                        ? 'text-ledger-green'
-                        : tx.type === 'expense'
-                        ? 'text-ledger-crimson'
-                        : 'text-ink'
-                    }`}
-                  >
-                    {tx.type === 'income' ? '+' : tx.type === 'expense' ? '-' : ''}
-                    {formatBDT(tx.amount)}
-                  </td>
-                  <td className="px-5 py-2.5 text-right">
-                    <button
-                      type="button"
-                      onClick={() => onRequestDeleteTransaction(tx)}
-                      className="rounded p-1.5 text-ink-muted hover:bg-ledger-crimson-soft hover:text-ledger-crimson"
-                      aria-label="Delete transaction"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[600px] text-left text-sm">
+              <thead>
+                <tr className="border-b border-ledger text-[11px] font-medium uppercase tracking-wide text-ink-muted">
+                  <th className="py-2 pr-3">Date</th>
+                  <th className="py-2 pr-3">Type</th>
+                  <th className="py-2 pr-3">Source / Budget Item</th>
+                  <th className="py-2 pr-3">Account</th>
+                  <th className="py-2 pr-3">Note</th>
+                  <th className="py-2 pr-3 text-right">Amount</th>
+                  <th className="py-2 text-right">Delete</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-ledger">
+                {filteredTransactions.map((tx) => (
+                  <tr key={tx.id} className="hover:bg-paper/40">
+                    <td className="py-2.5 pr-3 font-mono text-xs text-ink-muted whitespace-nowrap">
+                      {formatShortDate(tx.date)}
+                    </td>
+                    <td className="py-2.5 pr-3 text-xs capitalize">
+                      <span
+                        className={`font-medium ${
+                          tx.type === 'income'
+                            ? 'text-ledger-green'
+                            : tx.type === 'expense'
+                            ? 'text-ledger-crimson'
+                            : 'text-ledger-amber'
+                        }`}
+                      >
+                        {tx.type}
+                      </span>
+                    </td>
+                    <td className="py-2.5 pr-3 font-medium text-ink">
+                      {tx.type === 'transfer' ? (
+                        'Account Transfer'
+                      ) : tx.subCategory ? (
+                        <>
+                          {tx.category}
+                          <span className="ml-1.5 font-normal text-xs text-ink-muted">
+                            · {tx.subCategory}
+                          </span>
+                        </>
+                      ) : (
+                        tx.category
+                      )}
+                    </td>
+                    <td className="py-2.5 pr-3 text-xs text-ink-muted">
+                      {tx.type === 'transfer' ? (
+                        <span className="inline-flex items-center gap-1">
+                          <span>{getAccountName(tx.accountId)}</span>
+                          <ArrowRight className="h-3 w-3 shrink-0" />
+                          <span>{getAccountName(tx.destinationAccountId)}</span>
+                        </span>
+                      ) : (
+                        getAccountName(tx.accountId)
+                      )}
+                    </td>
+                    <td className="py-2.5 pr-3 text-xs text-ink-muted truncate max-w-[200px]">
+                      {tx.note || '—'}
+                    </td>
+                    <td
+                      className={`py-2.5 pr-3 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${
+                        tx.type === 'income'
+                          ? 'text-ledger-green'
+                          : tx.type === 'expense'
+                          ? 'text-ledger-crimson'
+                          : 'text-ink'
+                      }`}
+                    >
+                      {tx.type === 'income' ? '+' : tx.type === 'expense' ? '−' : ''}
+                      {formatBDT(tx.amount)}
+                    </td>
+                    <td className="py-2.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => onRequestDeleteTransaction(tx)}
+                        className="rounded p-1 text-ink-muted hover:bg-ledger-crimson-soft hover:text-ledger-crimson"
+                        aria-label="Delete transaction"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
     </div>

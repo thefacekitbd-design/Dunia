@@ -13,6 +13,7 @@ import {
 import { AlertTriangle, ArrowRight, Check, Minus, Plus, Sparkles, X } from 'lucide-react';
 import type {
   ActiveView,
+  BangladeshCity,
   DuniaState,
   MuhasabahLog,
   OutflowStyle,
@@ -20,8 +21,10 @@ import type {
   PrayerOverrides,
   PrayerStatus,
 } from '../types/dunia';
+import { DaylightTimelineBar } from './DaylightTimelineBar';
 import {
   addDaysStr,
+  calculateCitySunriseTime,
   computeBalanceSheet,
   computeBudgetSpent,
   computeStreaks,
@@ -34,6 +37,7 @@ import {
   getEmptyMuhasabahLog,
   getEmptyPrayerLog,
   getMilestoneProgress,
+  getMinimumGoalColor,
   getPrayerWindowsInfo,
   getUpcomingJamatAlerts,
   monthStr,
@@ -52,6 +56,7 @@ interface OverviewViewProps {
   onNavigate: (view: ActiveView) => void;
   onUpdatePrayer: (date: string, prayer: PrayerName, status: PrayerStatus) => void;
   onUpdateJamatTimes: (jamatTimes: PrayerOverrides) => void;
+  onChangeCity: (city: BangladeshCity) => void;
   onUpdateMuhasabah: (date: string, patch: Partial<MuhasabahLog>) => void;
   onLoadSampleData: () => void;
   onClaimMilestone: (id: string) => void;
@@ -66,6 +71,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onNavigate,
   onUpdatePrayer,
   onUpdateJamatTimes,
+  onChangeCity,
   onUpdateMuhasabah,
   onLoadSampleData,
   onClaimMilestone,
@@ -79,6 +85,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const curMonth = monthStr();
 
   const savedJamatTimes = state.profile.jamatTimes || {};
+  const sunriseHHMM = useMemo(
+    () => calculateCitySunriseTime(state.profile.city, now),
+    [state.profile.city, today]
+  );
+  const prayerWindows = useMemo(
+    () => getPrayerWindowsInfo(prayerTimes, now, sunriseHHMM),
+    [prayerTimes, now, sunriseHHMM]
+  );
+  const isFajrEndedGap = prayerWindows.every((w) => w.state !== 'active');
   const activeJamatAlertKeys = useMemo(
     () => new Set(getUpcomingJamatAlerts(savedJamatTimes, now, 10).map((a) => a.key)),
     [savedJamatTimes, now]
@@ -103,7 +118,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     setJamatModalOpen(false);
   };
 
-  const bs = useMemo(() => computeBalanceSheet(state.accounts), [state.accounts]);
+  const bs = useMemo(
+    () => computeBalanceSheet(state.accounts, state.transactions),
+    [state.accounts, state.transactions]
+  );
   const streaks = useMemo(() => computeStreaks(state), [state]);
 
   const todayPrayer = state.prayerLogs[today] || getEmptyPrayerLog(today);
@@ -270,6 +288,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Animated 24-Hour Location-Based Daylight / Night Timeline Bar */}
+      <DaylightTimelineBar
+        city={state.profile.city}
+        now={now}
+        onChangeCity={onChangeCity}
+      />
+
       {/* Silent Visual Prayer Countdown Strip with 5 Live Emptying Progress Bars */}
       <section className="rounded-lg border border-ledger bg-sheet p-5">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
@@ -282,6 +307,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <span className="font-mono tabular-nums">
                 {nextPrayer.label} at {formatTime12h(nextPrayer.timeHHMM)}
                 {nextPrayer.isTomorrow ? ' (tomorrow)' : ''}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">
+                {isFajrEndedGap
+                  ? `Fajr ended ${formatTime12h(sunriseHHMM)}`
+                  : `Sunrise ${formatTime12h(sunriseHHMM)}`}
               </span>
             </div>
             <div className="mt-1 flex flex-wrap items-baseline gap-2.5">
@@ -299,7 +330,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         </div>
 
         <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
-          {getPrayerWindowsInfo(prayerTimes, now).map((win) => {
+          {prayerWindows.map((win) => {
             const status = todayPrayer[win.key];
             const statusColorClass =
               status === 'masjid'
@@ -350,7 +381,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   const nextIdx = (order.indexOf(status) + 1) % order.length;
                   onUpdatePrayer(today, win.key, order[nextIdx]);
                 }}
-                title="Click to cycle: Pending → Masjid → Home → Late → Qaza"
+                title={
+                  win.key === 'fajr'
+                    ? `Fajr ends at Sunrise (${formatTime12h(sunriseHHMM)}) · Click to cycle status`
+                    : 'Click to cycle: Pending → Masjid → Home → Late → Qaza'
+                }
                 className={`relative overflow-hidden rounded-md border bg-paper px-2.5 py-3 text-left transition-colors ${borderClass}`}
               >
                 {/* Right-anchored animated watery volume draining left to right */}
@@ -629,27 +664,41 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
           ))}
           {budgetAlerts.slice(0, 2).map((alert) => {
-            const isRed = alert.status === 'over' || alert.status === 'below_goal';
+            const isGoalAlert = alert.status === 'below_goal';
+            const goalColor = isGoalAlert ? getMinimumGoalColor(alert.pct) : null;
+            const isOver = alert.status === 'over';
             return (
               <div
                 key={alert.id}
+                style={
+                  goalColor
+                    ? { backgroundColor: goalColor.softBg, borderColor: goalColor.borderColor }
+                    : undefined
+                }
                 className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-3 ${
-                  isRed
+                  goalColor
+                    ? ''
+                    : isOver
                     ? 'border-ledger-crimson/35 bg-ledger-crimson-soft'
                     : 'border-ledger-amber/35 bg-ledger-amber-soft'
                 }`}
               >
                 <div className="min-w-0">
                   <p
+                    style={goalColor ? { color: goalColor.textColor } : undefined}
                     className={`flex items-center gap-1.5 text-xs font-medium ${
-                      isRed ? 'text-ledger-crimson' : 'text-ledger-amber'
+                      goalColor
+                        ? ''
+                        : isOver
+                        ? 'text-ledger-crimson'
+                        : 'text-ledger-amber'
                     }`}
                   >
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                     <span>
-                      {alert.status === 'below_goal'
+                      {isGoalAlert
                         ? `Below goal · ${alert.pct}%`
-                        : alert.status === 'over'
+                        : isOver
                         ? `Over budget · ${alert.pct}%`
                         : `Near limit · ${alert.pct}%`}
                     </span>
@@ -657,7 +706,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   <p className="truncate text-sm font-medium text-ink">{alert.category}</p>
                   <p className="font-mono text-xs tabular-nums text-ink-muted">
                     {formatBDT(alert.spent)} / {formatBDT(alert.limit)}
-                    {alert.status === 'below_goal' ? ' min' : ''}
+                    {isGoalAlert ? ' min' : ''}
                   </p>
                 </div>
                 <button

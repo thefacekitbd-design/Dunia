@@ -16,6 +16,7 @@ import type {
   HifzEntry,
   HifzStatus,
   MuhasabahLog,
+  PrayerLog,
   PrayerName,
   PrayerStatus,
   QuranLog,
@@ -23,9 +24,12 @@ import type {
   ZakatPayment,
 } from '../types/dunia';
 import { ZakatSection } from './ZakatSection';
+import { PrayerMonthCalendar, PrayerYearGrid } from './PrayerCalendarLedger';
+import { PrayerCumulativeChart } from './PrayerCumulativeChart';
 import {
   addDaysStr,
   BANGLADESH_CITIES,
+  calculateCitySunriseTime,
   computeStreaks,
   countCompletedPrayers,
   createId,
@@ -43,6 +47,7 @@ interface IslamicViewProps {
   prayerTimes: Record<PrayerName, string>;
   nextPrayer: NextPrayerInfo;
   onUpdatePrayer: (date: string, prayer: PrayerName, status: PrayerStatus) => void;
+  onUpdatePrayerLog: (date: string, patch: Partial<PrayerLog>) => void;
   onUpdateMuhasabah: (date: string, patch: Partial<MuhasabahLog>) => void;
   onLogSadakaExpense: (amount: number, accountId: string) => void;
   onUpdateProfile: (patch: Partial<DuniaState['profile']>) => void;
@@ -64,6 +69,7 @@ export const IslamicView: React.FC<IslamicViewProps> = ({
   prayerTimes,
   nextPrayer,
   onUpdatePrayer,
+  onUpdatePrayerLog,
   onUpdateMuhasabah,
   onLogSadakaExpense,
   onUpdateProfile,
@@ -81,6 +87,9 @@ export const IslamicView: React.FC<IslamicViewProps> = ({
 }) => {
   const [selectedDate, setSelectedDate] = useState(todayStr());
   const [showPrayerSettings, setShowPrayerSettings] = useState(false);
+  const [consistencyView, setConsistencyView] = useState<'7day' | 'month' | 'year'>('7day');
+  const [calendarYear, setCalendarYear] = useState(() => Number(todayStr().slice(0, 4)));
+  const [calendarMonth, setCalendarMonth] = useState(() => Number(todayStr().slice(5, 7)) - 1);
 
   // Quran Timer (local state only — zero Drive writes per tick)
   const [timerRunning, setTimerRunning] = useState(false);
@@ -111,6 +120,10 @@ export const IslamicView: React.FC<IslamicViewProps> = ({
   }, [timerRunning]);
 
   const today = todayStr();
+  const sunriseHHMM = useMemo(
+    () => calculateCitySunriseTime(state.profile.city),
+    [state.profile.city, today]
+  );
   const streaks = useMemo(() => computeStreaks(state), [state]);
   const dayPrayer = state.prayerLogs[selectedDate] || getEmptyPrayerLog(selectedDate);
   const dayCounts = countCompletedPrayers(dayPrayer);
@@ -384,6 +397,11 @@ export const IslamicView: React.FC<IslamicViewProps> = ({
                   <span className="w-20 text-sm font-medium text-ink">{p.label}</span>
                   <span className="font-mono text-xs tabular-nums text-ink-muted">
                     {formatTime12h(prayerTimes[p.key])}
+                    {p.key === 'fajr' && (
+                      <span className="ml-1.5 text-[11px] text-ink-muted/80">
+                        · ends {formatTime12h(sunriseHHMM)} (Sunrise)
+                      </span>
+                    )}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -415,63 +433,145 @@ export const IslamicView: React.FC<IslamicViewProps> = ({
           })}
         </div>
 
-        {/* 7-day Masjid vs Home Matrix */}
+        {/* Prayer Consistency Panel: 7-Day (read-only) | Month Calendar | Year Grid */}
         <div className="mt-5 overflow-x-auto border-t border-ledger pt-4">
-          <p className="mb-2 text-xs text-ink-muted">
-            7-day consistency · Today: {dayCounts.total}/5 completed ({dayCounts.masjid} Masjid,{' '}
-            {dayCounts.home} Home)
-          </p>
-          <table className="w-full min-w-[420px] text-center text-xs">
-            <thead>
-              <tr className="text-ink-muted">
-                <th className="py-1 text-left font-medium">Prayer</th>
-                {last7PrayerMatrix.map((col) => (
-                  <th key={col.date} className="py-1 font-mono font-normal">
-                    {col.label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-ledger/60">
-              {PRAYER_LIST.map((p) => (
-                <tr key={p.key}>
-                  <td className="py-1.5 text-left font-medium text-ink">{p.label}</td>
-                  {last7PrayerMatrix.map((col) => {
-                    const s = col.log[p.key];
-                    return (
-                      <td key={col.date} className="py-1.5">
-                        <span
-                          className={`inline-block w-12 rounded py-0.5 font-mono text-[11px] ${
-                            s === 'masjid'
-                              ? 'bg-ledger-green text-white'
-                              : s === 'home'
-                              ? 'bg-ledger-green-soft text-ledger-green'
-                              : s === 'late'
-                              ? 'bg-ledger-amber-soft text-ledger-amber'
-                              : s === 'qaza'
-                              ? 'bg-ledger-crimson-soft text-ledger-crimson'
-                              : 'bg-paper text-ink-muted'
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-ink-muted">
+              {consistencyView === '7day'
+                ? `7-day consistency · ${selectedDate === today ? 'Today' : selectedDate}: ${dayCounts.total}/5 completed (${dayCounts.masjid} Masjid, ${dayCounts.home} Home)`
+                : consistencyView === 'month'
+                ? 'Monthly prayer ledger · Click any day to edit all 5 prayers'
+                : 'Yearly prayer summary · Click any month to inspect and edit'}
+            </p>
+            <div className="flex items-center gap-0.5 rounded-md bg-paper p-0.5">
+              {(
+                [
+                  { id: '7day', label: '7-Day' },
+                  { id: 'month', label: 'Month' },
+                  { id: 'year', label: 'Year' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setConsistencyView(tab.id)}
+                  className={`rounded px-3 py-1 text-xs font-medium whitespace-nowrap shrink-0 ${
+                    consistencyView === tab.id
+                      ? 'bg-sheet text-ink shadow-sm'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {consistencyView === '7day' && (
+            <>
+              <table className="w-full min-w-[440px] text-center text-xs">
+                <thead>
+                  <tr className="text-ink-muted">
+                    <th className="py-1 text-left font-medium">Prayer</th>
+                    {last7PrayerMatrix.map((col) => (
+                      <th key={col.date} className="py-1 font-mono font-normal">
+                        {col.label}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-ledger/60">
+                  {PRAYER_LIST.map((p) => (
+                    <tr key={p.key}>
+                      <td className="py-1.5 text-left font-medium text-ink">{p.label}</td>
+                      {last7PrayerMatrix.map((col) => {
+                        const s = col.log[p.key];
+                        return (
+                          <td key={col.date} className="py-1.5">
+                            <span
+                              title={`${p.label} on ${col.date}: ${s}`}
+                              className={`inline-flex h-6 w-12 items-center justify-center rounded font-mono text-[11px] ${
+                                s === 'masjid'
+                                  ? 'bg-ledger-green text-white'
+                                  : s === 'home'
+                                  ? 'bg-ledger-green-soft text-ledger-green'
+                                  : s === 'late'
+                                  ? 'bg-ledger-amber-soft text-ledger-amber'
+                                  : s === 'qaza'
+                                  ? 'bg-ledger-crimson-soft text-ledger-crimson'
+                                  : 'bg-paper text-ink-muted'
+                              }`}
+                            >
+                              {s === 'masjid'
+                                ? 'M'
+                                : s === 'home'
+                                ? 'H'
+                                : s === 'late'
+                                ? 'L'
+                                : s === 'qaza'
+                                ? 'Q'
+                                : '·'}
+                            </span>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                  <tr className="border-t border-ledger text-[11px] text-ink-muted">
+                    <td className="py-1.5 text-left font-medium">Total</td>
+                    {last7PrayerMatrix.map((col) => {
+                      const total = countCompletedPrayers(col.log).total;
+                      return (
+                        <td
+                          key={`tot_${col.date}`}
+                          className={`py-1.5 font-mono tabular-nums ${
+                            total === 5 ? 'font-semibold text-ledger-green' : ''
                           }`}
                         >
-                          {s === 'masjid'
-                            ? 'M'
-                            : s === 'home'
-                            ? 'H'
-                            : s === 'late'
-                            ? 'L'
-                            : s === 'qaza'
-                            ? 'Q'
-                            : '·'}
-                        </span>
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                          {total}/5
+                        </td>
+                      );
+                    })}
+                  </tr>
+                </tbody>
+              </table>
+              <p className="mt-2 text-[11px] text-ink-muted">
+                M Masjid · H Home · L Late · Q Qaza · Switch to Month to edit past days
+              </p>
+            </>
+          )}
+
+          {consistencyView === 'month' && (
+            <PrayerMonthCalendar
+              prayerLogs={state.prayerLogs}
+              year={calendarYear}
+              month={calendarMonth}
+              onChangeMonthYear={(y, m) => {
+                setCalendarYear(y);
+                setCalendarMonth(m);
+              }}
+              onUpdatePrayer={onUpdatePrayer}
+              onUpdatePrayerLog={onUpdatePrayerLog}
+            />
+          )}
+
+          {consistencyView === 'year' && (
+            <PrayerYearGrid
+              prayerLogs={state.prayerLogs}
+              year={calendarYear}
+              onChangeYear={setCalendarYear}
+              onSelectMonth={(y, m) => {
+                setCalendarYear(y);
+                setCalendarMonth(m);
+                setConsistencyView('month');
+              }}
+            />
+          )}
         </div>
       </section>
+
+      {/* 5-Prayer Cumulative Ledger Line Chart */}
+      <PrayerCumulativeChart prayerLogs={state.prayerLogs} />
 
       {/* Daily Muhasabah Checklist */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">

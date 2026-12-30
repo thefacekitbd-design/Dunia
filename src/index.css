@@ -177,6 +177,50 @@
   animation: dunia-water-bubble 4.6s ease-in-out infinite;
 }
 
+/* Animated Solar Day / Night Timeline Bar */
+@keyframes dunia-star-twinkle {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.15);
+  }
+}
+
+@keyframes dunia-orb-pulse {
+  0%, 100% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.22);
+    opacity: 0.45;
+  }
+}
+
+.solar-day-gradient {
+  background: linear-gradient(
+    90deg,
+    #f59e0b 0%,
+    #f97316 42%,
+    #fb923c 62%,
+    #ea580c 100%
+  );
+  background-size: 200% 100%;
+  animation: dunia-water-shimmer 9s ease-in-out infinite;
+  box-shadow: 0 0 22px rgba(245, 158, 11, 0.38);
+}
+
+.solar-night-star {
+  animation: dunia-star-twinkle 4.2s ease-in-out infinite;
+}
+
+.solar-orb-halo {
+  animation: dunia-orb-pulse 2.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .water-wave-track,
   .water-wave-track-slow,
@@ -185,7 +229,10 @@
   .water-surface-calm,
   .water-bottom-flow-green,
   .water-bottom-flow-amber,
-  .water-bubble {
+  .water-bubble,
+  .solar-day-gradient,
+  .solar-night-star,
+  .solar-orb-halo {
     animation: none;
   }
 }

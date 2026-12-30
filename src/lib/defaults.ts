@@ -1,10 +1,49 @@
-import type { DuniaState } from '../types/dunia';
+import type { DuniaState, SourceOfFund, Transaction } from '../types/dunia';
 import { addDaysStr, monthStr, todayStr } from './calculations';
+
+export const SCHEMA_VERSION = 2;
+
+export const DEFAULT_SOURCES_OF_FUND: SourceOfFund[] = [
+  { id: 'sof_salary', name: 'Salary', note: 'Regular monthly salary' },
+  { id: 'sof_interest', name: 'Interest', note: 'Bank profit or interest income' },
+  { id: 'sof_gift', name: 'Gift', note: 'Personal or family gift' },
+  { id: 'sof_collection', name: 'Collection', note: 'Receivables or cash collected' },
+];
+
+// One-time upgrade to v2: starts fresh on accounts (per user choice), preserves all other records
+export const migrateStateToV2 = (raw: DuniaState): DuniaState => {
+  const existingSources = Array.isArray(raw.sourcesOfFund) ? raw.sourcesOfFund : [];
+  const nextSources = existingSources.length > 0 ? existingSources : DEFAULT_SOURCES_OF_FUND;
+
+  if ((raw.version || 1) >= SCHEMA_VERSION) {
+    return {
+      ...raw,
+      sourcesOfFund: nextSources,
+    };
+  }
+
+  const normalizedTransactions: Transaction[] = (raw.transactions || []).map((tx) => {
+    const legacyType = tx.type as string;
+    if (legacyType === 'loan_repayment') {
+      return { ...tx, type: 'transfer' as const };
+    }
+    return tx;
+  });
+
+  return {
+    ...raw,
+    version: SCHEMA_VERSION,
+    updatedAt: new Date().toISOString(),
+    accounts: [],
+    sourcesOfFund: nextSources,
+    transactions: normalizedTransactions,
+  };
+};
 
 export const createEmptyState = (displayName = 'My Ledger'): DuniaState => {
   const now = new Date().toISOString();
   return {
-    version: 1,
+    version: SCHEMA_VERSION,
     updatedAt: now,
     profile: {
       displayName,
@@ -27,6 +66,7 @@ export const createEmptyState = (displayName = 'My Ledger'): DuniaState => {
       totalRewardsClaimed: 0,
     },
     accounts: [],
+    sourcesOfFund: DEFAULT_SOURCES_OF_FUND.map((s) => ({ ...s })),
     transactions: [],
     budgets: [],
     tasks: [],
@@ -88,7 +128,7 @@ export const createSampleState = (displayName = 'My Ledger'): DuniaState => {
   const d = (offset: number) => addDaysStr(today, offset);
 
   return {
-    version: 1,
+    version: SCHEMA_VERSION,
     updatedAt: now,
     profile: {
       displayName,
@@ -110,116 +150,111 @@ export const createSampleState = (displayName = 'My Ledger'): DuniaState => {
       bonusBudgetUnlocked: 500,
       totalRewardsClaimed: 700,
     },
+    sourcesOfFund: [
+      { id: 'sof_salary', name: 'Salary', monthlyTarget: 60000, note: 'Primary monthly salary' },
+      { id: 'sof_interest', name: 'Interest', monthlyTarget: 2000, note: 'Bank profit / dividend' },
+      { id: 'sof_gift', name: 'Gift', note: 'Family or occasional gifts' },
+      { id: 'sof_collection', name: 'Collection', monthlyTarget: 15000, note: 'Side consulting & collections' },
+    ],
     accounts: [
       {
         id: 'acc_cash',
-        name: 'Cash in Hand',
+        name: 'Personal Cash',
         accountClass: 'current_asset',
-        channel: 'Cash',
-        balance: 8500,
+        subType: 'cash',
+        detailName: 'Personal',
+        openingBalance: 18450,
+        balance: 18450,
         createdAt: now,
         updatedAt: now,
       },
       {
-        id: 'acc_city',
-        name: 'City Bank Main',
+        id: 'acc_bank_asia',
+        name: 'Bank Asia Main',
         accountClass: 'current_asset',
-        channel: 'Bank',
-        balance: 64200,
+        subType: 'bank',
+        detailName: 'Bank Asia',
+        openingBalance: 37700,
+        balance: 37700,
         createdAt: now,
         updatedAt: now,
       },
       {
         id: 'acc_bkash',
-        name: 'bKash Personal',
+        name: 'bKash Wallet',
         accountClass: 'current_asset',
-        channel: 'Mobile Wallet',
-        balance: 14800,
+        subType: 'mobile_wallet',
+        detailName: 'bKash',
+        openingBalance: 20100,
+        balance: 20100,
         createdAt: now,
         updatedAt: now,
       },
       {
-        id: 'acc_dps',
-        name: 'Monthly DPS (5 yr)',
-        accountClass: 'saving',
-        channel: 'DPS',
-        balance: 145000,
-        dueDate: d(12),
-        notes: '৳5,000/month automatic deposit',
+        id: 'acc_stock',
+        name: 'Equity Portfolio',
+        accountClass: 'current_asset',
+        subType: 'stock',
+        detailName: 'IDLC Securities',
+        openingBalance: 95000,
+        balance: 95000,
         createdAt: now,
         updatedAt: now,
       },
       {
-        id: 'acc_emerg',
-        name: 'Emergency Fund',
-        accountClass: 'saving',
-        channel: 'Savings',
-        balance: 92000,
+        id: 'acc_ins',
+        name: 'Life Insurance Policy',
+        accountClass: 'current_asset',
+        subType: 'insurance_premium',
+        detailName: 'MetLife Bangladesh',
+        openingBalance: 45000,
+        balance: 45000,
         createdAt: now,
         updatedAt: now,
       },
       {
-        id: 'acc_laptop',
-        name: 'Work Laptop & Desk',
+        id: 'acc_land',
+        name: 'Village Land Plot',
         accountClass: 'fixed_asset',
-        channel: 'Equipment',
-        balance: 115000,
-        purchaseValue: 140000,
+        subType: 'land',
+        detailName: 'Gazipur Plot (5 Decimal)',
+        openingBalance: 850000,
+        balance: 850000,
         createdAt: now,
         updatedAt: now,
       },
       {
         id: 'acc_gold',
-        name: 'Gold Savings (2 Vori)',
+        name: 'Family Gold Jewelry',
         accountClass: 'fixed_asset',
-        channel: 'Gold',
+        subType: 'jewelry',
+        detailName: '2 Vori 22K Gold',
+        openingBalance: 260000,
         balance: 260000,
-        purchaseValue: 210000,
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'acc_loan_given',
-        name: 'Qard Hasan to Karim',
-        accountClass: 'loan_given',
-        channel: 'Personal',
-        counterparty: 'Karim Bhai',
-        originalPrincipal: 25000,
-        balance: 15000,
-        dueDate: d(45),
-        notes: '৳10,000 already repaid',
+        isZakatGold: true,
         createdAt: now,
         updatedAt: now,
       },
       {
         id: 'acc_loan_from',
-        name: 'Brother Family Loan',
-        accountClass: 'loan_from',
-        channel: 'Family',
-        counterparty: 'Elder Brother',
-        originalPrincipal: 40000,
-        balance: 20000,
-        dueDate: d(90),
+        name: 'Family Loan (Brother)',
+        accountClass: 'liability',
+        subType: 'loan',
+        detailName: 'Elder Brother',
+        loanTerm: 'short_term',
+        openingBalance: 25000,
+        balance: 25000,
         createdAt: now,
         updatedAt: now,
       },
       {
-        id: 'acc_inc_salary',
-        name: 'Primary Salary',
-        accountClass: 'income',
-        channel: 'Employer',
-        balance: 60000,
-        notes: 'Monthly expected salary',
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'acc_inc_free',
-        name: 'Freelance Design',
-        accountClass: 'income',
-        channel: 'Client',
-        balance: 15000,
-        notes: 'Side consulting average',
+        id: 'acc_support',
+        name: 'Parents Monthly Support',
+        accountClass: 'liability',
+        subType: 'support',
+        detailName: 'Parents Household',
+        openingBalance: 10000,
+        balance: 10000,
         createdAt: now,
         updatedAt: now,
       },
@@ -230,7 +265,8 @@ export const createSampleState = (displayName = 'My Ledger'): DuniaState => {
         type: 'income',
         amount: 60000,
         category: 'Salary',
-        accountId: 'acc_city',
+        sourceOfFundId: 'sof_salary',
+        accountId: 'acc_bank_asia',
         note: 'Monthly salary credited',
         date: d(-18),
         createdAt: now,
@@ -239,9 +275,10 @@ export const createSampleState = (displayName = 'My Ledger'): DuniaState => {
         id: 'tx_2',
         type: 'income',
         amount: 15000,
-        category: 'Freelance',
+        category: 'Collection',
+        sourceOfFundId: 'sof_collection',
         accountId: 'acc_bkash',
-        note: 'Landing page project',
+        note: 'Client collection received',
         date: d(-10),
         createdAt: now,
       },
@@ -251,7 +288,7 @@ export const createSampleState = (displayName = 'My Ledger'): DuniaState => {
         outflowStyle: 'essential',
         amount: 16500,
         category: 'Rent',
-        accountId: 'acc_city',
+        accountId: 'acc_bank_asia',
         note: 'Apartment monthly rent',
         date: d(-16),
         createdAt: now,
@@ -302,13 +339,12 @@ export const createSampleState = (displayName = 'My Ledger'): DuniaState => {
       },
       {
         id: 'tx_8',
-        type: 'expense',
-        outflowStyle: 'savings_transfer',
+        type: 'transfer',
         amount: 10000,
-        category: 'Savings',
-        accountId: 'acc_city',
-        destinationAccountId: 'acc_emerg',
-        note: 'Emergency fund top-up',
+        category: 'Transfer',
+        accountId: 'acc_bank_asia',
+        destinationAccountId: 'acc_stock',
+        note: 'Transfer to stock brokerage',
         date: d(-7),
         createdAt: now,
       },
@@ -329,7 +365,8 @@ export const createSampleState = (displayName = 'My Ledger'): DuniaState => {
         type: 'income',
         amount: 68000,
         category: 'Salary',
-        accountId: 'acc_city',
+        sourceOfFundId: 'sof_salary',
+        accountId: 'acc_bank_asia',
         note: 'Last month income',
         date: d(-45),
         createdAt: now,
@@ -340,7 +377,7 @@ export const createSampleState = (displayName = 'My Ledger'): DuniaState => {
         outflowStyle: 'essential',
         amount: 31000,
         category: 'Rent',
-        accountId: 'acc_city',
+        accountId: 'acc_bank_asia',
         note: 'Last month living & rent',
         date: d(-42),
         createdAt: now,
@@ -601,7 +638,7 @@ export const createSampleState = (displayName = 'My Ledger'): DuniaState => {
         currentSaved: 92000,
         monthlyContribution: 10000,
         targetDate: d(320),
-        linkedAccountId: 'acc_emerg',
+        linkedAccountId: 'acc_bank_asia',
       },
       {
         id: 'goal_umrah',
@@ -610,7 +647,7 @@ export const createSampleState = (displayName = 'My Ledger'): DuniaState => {
         currentSaved: 68000,
         monthlyContribution: 12000,
         targetDate: d(680),
-        linkedAccountId: 'acc_dps',
+        linkedAccountId: 'acc_ins',
       },
     ],
     noSpendLogs: {

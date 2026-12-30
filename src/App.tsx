@@ -29,12 +29,14 @@ import type {
   MuhasabahLog,
   OpportunityDecision,
   OpportunityScenarioItem,
+  PrayerLog,
   PrayerName,
   PrayerStatus,
   QuranLog,
   RecurringBill,
   RewardMilestone,
   SavingsGoal,
+  SourceOfFund,
   TaskItem,
   Transaction,
   ZakatCycle,
@@ -42,6 +44,7 @@ import type {
 } from './types/dunia';
 import {
   ACCOUNT_CLASS_META,
+  computeAccountClosingBalance,
   createId,
   downloadCsv,
   formatBDT,
@@ -57,7 +60,7 @@ import {
   OUTFLOW_STYLE_META,
   todayStr,
 } from './lib/calculations';
-import { createEmptyState, createSampleState } from './lib/defaults';
+import { createEmptyState, createSampleState, migrateStateToV2 } from './lib/defaults';
 import { clearAccessToken, googleSignIn, initAuth, logout } from './lib/driveAuth';
 import {
   createLedgerOnDrive,
@@ -145,9 +148,18 @@ export default function App() {
       try {
         const res = await loadLedgerFromDrive(accessToken);
         if (res.file && res.state) {
+          const needsUpgrade = (res.state.version || 1) < 2;
+          const migrated = migrateStateToV2(res.state);
           setDriveFileId(res.file.id);
-          setState(res.state);
+          setState(migrated);
           setLastSyncedAt(res.file.modifiedTime || new Date().toISOString());
+          if (needsUpgrade) {
+            try {
+              await saveLedgerToDrive(accessToken, res.file.id, migrated);
+            } catch {
+              // Will auto-save on next edit if transient error occurs
+            }
+          }
         } else {
           const fresh = createEmptyState(displayName);
           const created = await createLedgerOnDrive(accessToken, fresh);
@@ -316,10 +328,13 @@ export default function App() {
   };
 
   const handleRequestDeleteAccount = (account: Account) => {
+    const closing = state
+      ? computeAccountClosingBalance(account, state.transactions)
+      : account.openingBalance;
     setConfirmState({
       open: true,
       title: `Remove "${account.name}"?`,
-      description: `This removes the ${ACCOUNT_CLASS_META[account.accountClass].shortLabel} account (${formatBDT(account.balance)}) from your Google Drive ledger and recalculates Net Worth immediately.`,
+      description: `This removes the ${ACCOUNT_CLASS_META[account.accountClass].shortLabel} account (Closing: ${formatBDT(closing)}) from your Google Drive ledger and recalculates Equity immediately.`,
       confirmLabel: 'Remove Account',
       danger: true,
       onConfirm: () => {
@@ -334,33 +349,11 @@ export default function App() {
   };
 
   const handleAddTransaction = (tx: Transaction) => {
-    commitState((prev) => {
-      const updatedAccounts = prev.accounts.map((acc) => {
-        if (acc.id === tx.accountId) {
-          if (tx.type === 'income') {
-            return acc.accountClass === 'income' ? acc : { ...acc, balance: acc.balance + tx.amount };
-          }
-          if (tx.type === 'expense') {
-            return { ...acc, balance: Math.max(0, acc.balance - tx.amount) };
-          }
-          if (tx.type === 'loan_repayment') {
-            return { ...acc, balance: Math.max(0, acc.balance - tx.amount) };
-          }
-          if (tx.type === 'transfer') {
-            return { ...acc, balance: Math.max(0, acc.balance - tx.amount) };
-          }
-        }
-        if (tx.type === 'transfer' && tx.destinationAccountId && acc.id === tx.destinationAccountId) {
-          return { ...acc, balance: acc.balance + tx.amount };
-        }
-        return acc;
-      });
-      return {
-        ...prev,
-        accounts: updatedAccounts,
-        transactions: [tx, ...prev.transactions],
-      };
-    });
+    // Closing balances are auto-derived from openingBalance + linked transactions (zero drift)
+    commitState((prev) => ({
+      ...prev,
+      transactions: [tx, ...prev.transactions],
+    }));
     showToast(`Recorded ${formatBDT(tx.amount)}`);
   };
 
@@ -390,6 +383,19 @@ export default function App() {
         prayerLogs: {
           ...prev.prayerLogs,
           [date]: { ...existing, [prayer]: status },
+        },
+      };
+    });
+  };
+
+  const handleUpdatePrayerLog = (date: string, patch: Partial<PrayerLog>) => {
+    commitState((prev) => {
+      const existing = prev.prayerLogs[date] || getEmptyPrayerLog(date);
+      return {
+        ...prev,
+        prayerLogs: {
+          ...prev.prayerLogs,
+          [date]: { ...existing, ...patch, date },
         },
       };
     });
@@ -452,7 +458,6 @@ export default function App() {
           )
         : [{ ...cycle, payments: [savedPayment] }, ...existingCycles];
 
-      let nextAccounts = prev.accounts;
       let nextTransactions = prev.transactions;
 
       if (deductAccountId && linkedTxId) {
@@ -467,17 +472,11 @@ export default function App() {
           date: payment.date,
           createdAt: new Date().toISOString(),
         };
-        nextAccounts = prev.accounts.map((acc) =>
-          acc.id === deductAccountId
-            ? { ...acc, balance: Math.max(0, acc.balance - payment.amount) }
-            : acc
-        );
         nextTransactions = [tx, ...prev.transactions];
       }
 
       return {
         ...prev,
-        accounts: nextAccounts,
         transactions: nextTransactions,
         zakatCycles: nextCycles,
       };
@@ -596,15 +595,11 @@ export default function App() {
         linkedBillId: bill.id,
         createdAt: new Date().toISOString(),
       };
-      const updatedAccounts = prev.accounts.map((a) =>
-        a.id === tx.accountId ? { ...a, balance: Math.max(0, a.balance - bill.amount) } : a
-      );
       const updatedBills = prev.bills.map((b) =>
         b.id === bill.id ? { ...b, nextDueDate: nextCadenceDate(b.nextDueDate, b.cadence) } : b
       );
       return {
         ...prev,
-        accounts: updatedAccounts,
         transactions: [tx, ...prev.transactions],
         bills: updatedBills,
       };
@@ -918,6 +913,13 @@ export default function App() {
                 }));
                 showToast('Saved mosque Jamat times');
               }}
+              onChangeCity={(city) => {
+                commitState((prev) => ({
+                  ...prev,
+                  profile: { ...prev.profile, city },
+                }));
+                showToast(`Location updated to ${city}`);
+              }}
               onUpdateMuhasabah={handleUpdateMuhasabah}
               onLoadSampleData={() => {
                 setConfirmState({
@@ -949,6 +951,7 @@ export default function App() {
               onRequestDeleteAccount={handleRequestDeleteAccount}
               onAddTransaction={handleAddTransaction}
               onRequestDeleteTransaction={handleRequestDeleteTransaction}
+              onNavigateBudgets={() => setActiveView('budgets')}
             />
           )}
 
@@ -969,6 +972,26 @@ export default function App() {
                 }));
                 showToast('Budget removed');
               }}
+              onSaveSourceOfFund={(src: SourceOfFund) => {
+                commitState((prev) => {
+                  const list = prev.sourcesOfFund || [];
+                  const exists = list.some((s) => s.id === src.id);
+                  return {
+                    ...prev,
+                    sourcesOfFund: exists
+                      ? list.map((s) => (s.id === src.id ? src : s))
+                      : [...list, src],
+                  };
+                });
+                showToast(`Saved source: ${src.name}`);
+              }}
+              onDeleteSourceOfFund={(id) => {
+                commitState((prev) => ({
+                  ...prev,
+                  sourcesOfFund: (prev.sourcesOfFund || []).filter((s) => s.id !== id),
+                }));
+                showToast('Source of fund removed');
+              }}
             />
           )}
 
@@ -978,6 +1001,7 @@ export default function App() {
               prayerTimes={prayerTimes}
               nextPrayer={nextPrayer}
               onUpdatePrayer={handleUpdatePrayer}
+              onUpdatePrayerLog={handleUpdatePrayerLog}
               onUpdateMuhasabah={handleUpdateMuhasabah}
               onLogSadakaExpense={handleLogSadakaExpense}
               onUpdateProfile={(patch) =>
@@ -1148,6 +1172,7 @@ export default function App() {
                   };
                 });
               }}
+              onUpdateMuhasabah={handleUpdateMuhasabah}
             />
           )}
 
@@ -1222,8 +1247,9 @@ export default function App() {
                   confirmLabel: 'Import & Overwrite',
                   danger: true,
                   onConfirm: () => {
-                    setState(imported);
-                    persistNow(imported, 'Backup imported to Google Drive');
+                    const migrated = migrateStateToV2(imported);
+                    setState(migrated);
+                    persistNow(migrated, 'Backup imported to Google Drive');
                     setConfirmState((s) => ({ ...s, open: false }));
                   },
                 });
@@ -1300,6 +1326,7 @@ export default function App() {
           commitState((prev) => ({ ...prev, quranLogs: [log, ...prev.quranLogs] }));
           showToast(`Logged ${log.minutes} min Quran reading`);
         }}
+        onNavigateBudgets={() => setActiveView('budgets')}
       />
 
       {/* Explicit Confirmation Modal for Destructive / Mutating Drive Actions */}
